@@ -74,10 +74,34 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
                     sourceStore.syncDefaults(result.data)
                 }
                 is ApiResult.Error -> {
-                    if (_catalog.value.isEmpty()) _catalog.value = emptyList()
+                    if (_catalog.value.isEmpty()) {
+                        _catalog.value = defaultCatalog()
+                        sourceStore.syncDefaults(defaultCatalog())
+                    }
                 }
             }
         }
+    }
+
+    private fun defaultCatalog(): List<SourceDefinitionDto> {
+        return listOf(
+            SourceDefinitionDto(
+                id = "otakudesu",
+                name = "Otakudesu",
+                language = "id",
+                defaultBaseUrl = "https://otakudesu.blog",
+                domains = listOf("otakudesu.blog"),
+                capabilities = listOf("search", "detail", "episodes", "servers", "sub-id")
+            ),
+            SourceDefinitionDto(
+                id = "animepahe",
+                name = "AnimePahe",
+                language = "en",
+                defaultBaseUrl = "https://animepahe.pw",
+                domains = listOf("animepahe.pw", "animepahe.org", "animepahe.com"),
+                capabilities = listOf("search", "detail", "episodes", "servers", "sub")
+            )
+        )
     }
 
     fun setEnabled(sourceId: String, enabled: Boolean) {

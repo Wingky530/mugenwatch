@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -50,6 +51,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -80,6 +83,17 @@ fun MugenWatchApp() {
     val navController = rememberNavController()
     val vm: MugenWatchViewModel = viewModel()
 
+    fun navigateToTab(route: String) {
+        val currentRoute = navController.currentDestination?.route
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = currentRoute != route
+        }
+    }
+
     Scaffold(
         modifier = Modifier.windowInsetsPadding(WindowInsets.systemBars),
         bottomBar = {
@@ -90,15 +104,7 @@ fun MugenWatchApp() {
                         icon = { Icon(item.icon, contentDescription = null) },
                         label = { Text(stringResource(item.labelRes)) },
                         selected = currentDestination?.hierarchy?.any { it.route == item.route } == true,
-                        onClick = {
-                            navController.navigate(item.route) {
-                                popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = true
-                                }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        }
+                        onClick = { navigateToTab(item.route) }
                     )
                 }
             }
@@ -112,8 +118,8 @@ fun MugenWatchApp() {
             composable(Route.Home.route) {
                 HomeScreen(
                     vm = vm,
-                    onOpenSources = { navController.navigate(Route.Profile.route) },
-                    onOpenSearch = { navController.navigate(Route.Search.route) }
+                    onOpenSources = { navigateToTab(Route.Profile.route) },
+                    onOpenSearch = { navigateToTab(Route.Search.route) }
                 )
             }
             composable(Route.Search.route) {
@@ -222,6 +228,8 @@ private fun HomeScreen(vm: MugenWatchViewModel, onOpenSources: () -> Unit, onOpe
 @Composable
 private fun SourcesScreen(vm: MugenWatchViewModel) {
     val sources by vm.sources.collectAsState()
+    val catalog by vm.catalog.collectAsState()
+    val savedBySource = remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -232,8 +240,21 @@ private fun SourcesScreen(vm: MugenWatchViewModel) {
             Spacer(Modifier.height(4.dp))
             Text("Enable sources and set the provider URL.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        if (sources.isEmpty()) {
+            item {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Sources unavailable", style = MaterialTheme.typography.titleMedium)
+                        Text("Could not load the source catalog from Cerydra.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Button(onClick = vm::refreshCatalog) { Text("Retry") }
+                    }
+                }
+            }
+        }
         items(sources, key = { it.id }) { source ->
             var baseUrl by remember(source.id, source.baseUrl) { mutableStateOf(source.baseUrl) }
+            val defaultUrl = catalog.firstOrNull { it.id == source.id }?.defaultBaseUrl ?: source.baseUrl
+            val savedUrl = savedBySource.value[source.id]
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -245,15 +266,35 @@ private fun SourcesScreen(vm: MugenWatchViewModel) {
                     }
                     OutlinedTextField(
                         value = baseUrl,
-                        onValueChange = { baseUrl = it },
+                        onValueChange = {
+                            baseUrl = it
+                            if (savedUrl != null) savedBySource.value = savedBySource.value - source.id
+                        },
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text("Provider URL") },
-                        singleLine = true
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Uri,
+                            imeAction = ImeAction.Done
+                        )
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { vm.updateBaseUrl(source.id, baseUrl) }) { Text("Save URL") }
+                        OutlinedButton(onClick = {
+                            vm.updateBaseUrl(source.id, baseUrl)
+                            savedBySource.value = savedBySource.value + (source.id to baseUrl.trim())
+                        }) { Text("Save") }
+                        OutlinedButton(onClick = {
+                            baseUrl = defaultUrl
+                            vm.updateBaseUrl(source.id, defaultUrl)
+                            savedBySource.value = savedBySource.value + (source.id to defaultUrl)
+                        }) { Text("Reset") }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { vm.moveUp(source.id) }) { Text("Up") }
                         OutlinedButton(onClick = { vm.moveDown(source.id) }) { Text("Down") }
+                    }
+                    if (savedUrl != null) {
+                        Text("Saved", color = MaterialTheme.colorScheme.primary)
                     }
                 }
             }
