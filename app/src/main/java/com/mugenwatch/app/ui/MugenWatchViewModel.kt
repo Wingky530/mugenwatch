@@ -128,7 +128,7 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch { store.searchHistory.collectLatest { _searchHistory.value = it } }
         refreshHome()
         refreshUser()
-        refreshSchedule(_schedule.value.day)
+        loadSchedule(_schedule.value.day)
     }
 
     fun refreshHome() {
