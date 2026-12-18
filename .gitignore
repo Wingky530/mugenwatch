@@ -6,3 +6,5 @@ build/
 app/build/
 local.properties
 .DS_Store
+progress.md
+feature_list.json
