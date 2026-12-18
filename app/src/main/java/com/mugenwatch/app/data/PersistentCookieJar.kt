@@ -12,7 +12,7 @@ class PersistentCookieJar(context: Context) : CookieJar {
     override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
         if (cookies.isEmpty()) return
         val key = url.host
-        val stored = preferences.getStringSet(key, emptySet()).orElse(emptySet()).toMutableSet()
+        val stored = (preferences.getStringSet(key, emptySet()) ?: emptySet<String>()).toMutableSet()
         cookies.forEach { cookie ->
             stored.removeAll { existing -> existing.startsWith("${cookie.name}=") }
             stored.add(cookie.toString())
@@ -21,7 +21,7 @@ class PersistentCookieJar(context: Context) : CookieJar {
     }
 
     override fun loadForRequest(url: HttpUrl): List<Cookie> {
-        return preferences.getStringSet(url.host, emptySet()).orElse(emptySet())
-            .mapNotNull { raw -> Cookie.parse(url, raw) }
+        val stored = preferences.getStringSet(url.host, emptySet()) ?: emptySet<String>()
+        return stored.mapNotNull { raw -> Cookie.parse(url, raw) }
     }
 }
