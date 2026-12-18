@@ -10,7 +10,6 @@ import com.mugenwatch.app.data.MugenApi
 import com.mugenwatch.app.data.model.ResolveMappingRequest
 import com.mugenwatch.app.data.model.ScheduleItem
 import com.mugenwatch.app.data.model.ServerDto
-import com.mugenwatch.app.data.model.ShowDto
 import com.mugenwatch.app.data.model.UserDto
 import com.mugenwatch.app.data.model.WatchHistoryEntryDto
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,15 +17,17 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.int
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.intOrNull
 
 data class AnimeCardUi(
     val id: Int,
@@ -48,14 +49,16 @@ data class HomeUiState(
     val trending: List<AnimeCardUi> = emptyList(),
     val seasonal: List<AnimeCardUi> = emptyList(),
     val topRated: List<AnimeCardUi> = emptyList(),
-    val recentlyUpdated: List<AnimeCardUi> = emptyList()
+    val recentlyUpdated: List<AnimeCardUi> = emptyList(),
+    val upcoming: List<AnimeCardUi> = emptyList()
 )
 
 data class SearchUiState(
     val query: String = "",
     val loading: Boolean = false,
     val error: String? = null,
-    val results: List<AnimeCardUi> = emptyList()
+    val results: List<AnimeCardUi> = emptyList(),
+    val sort: String = "POPULARITY_DESC"
 )
 
 data class DetailUiState(
@@ -69,7 +72,9 @@ data class DetailUiState(
     val nextAiringAt: Long? = null,
     val allanimeId: String? = null,
     val episodes: List<String> = emptyList(),
-    val mappingLoading: Boolean = false
+    val mappingLoading: Boolean = false,
+    val recommendations: List<AnimeCardUi> = emptyList(),
+    val relations: List<AnimeCardUi> = emptyList()
 )
 
 data class PlayerUiState(
@@ -135,17 +140,19 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             _home.value = _home.value.copy(loading = true, error = null)
             try {
-                val trending = fetchMediaList(trendingQuery(), trendingVars())
-                val seasonal = fetchMediaList(seasonalQuery(), seasonalVars())
-                val topRated = fetchMediaList(topRatedQuery(), topRatedVars())
-                val recentlyUpdated = fetchMediaList(recentlyUpdatedQuery(), recentlyUpdatedVars())
+                val trending = fetchMediaList(trendingQuery(), buildJsonObject { })
+                val seasonal = fetchMediaList(seasonalQuery(), buildJsonObject { })
+                val topRated = fetchMediaList(topRatedQuery(), buildJsonObject { })
+                val recentlyUpdated = fetchMediaList(recentlyUpdatedQuery(), buildJsonObject { })
+                val upcoming = fetchMediaList(upcomingQuery(), buildJsonObject { })
                 _home.value = HomeUiState(
                     loading = false,
                     hero = trending.take(8),
                     trending = trending,
                     seasonal = seasonal,
                     topRated = topRated,
-                    recentlyUpdated = recentlyUpdated
+                    recentlyUpdated = recentlyUpdated,
+                    upcoming = upcoming
                 )
             } catch (e: Exception) {
                 _home.value = _home.value.copy(loading = false, error = e.message ?: "Failed to load home")
@@ -175,6 +182,7 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun updateQuery(query: String) { _search.value = _search.value.copy(query = query) }
+    fun updateSort(sort: String) { _search.value = _search.value.copy(sort = sort) }
 
     fun search() {
         val query = _search.value.query.trim()
@@ -186,7 +194,10 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
             store.addSearchHistory(query)
             _search.value = _search.value.copy(loading = true, error = null)
             try {
-                val results = fetchMediaList(searchQuery(), searchVars(query))
+                val results = fetchMediaList(searchQuery(), buildJsonObject {
+                    put("search", query)
+                    put("sort", _search.value.sort)
+                })
                 _search.value = _search.value.copy(loading = false, results = results, error = if (results.isEmpty()) "No results found" else null)
             } catch (e: Exception) {
                 _search.value = _search.value.copy(loading = false, error = e.message ?: "Search failed")
@@ -332,26 +343,23 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private fun parseMediaList(root: JsonObject): List<AnimeCardUi> {
-        val data = root["data"]?.jsonObject ?: return emptyList()
-        val page = data["Page"]?.jsonObject ?: return emptyList()
-        val media = page["media"]?.jsonArray ?: return emptyList()
+        val data = root["data"].objOrNull() ?: return emptyList()
+        val page = data["Page"].objOrNull() ?: return emptyList()
+        val media = page["media"].arrOrNull() ?: return emptyList()
         return media.mapNotNull { el ->
-            val obj = el.jsonObject
-            val id = obj["id"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
-            val titleObj = obj["title"]?.jsonObject
-            val title = titleObj?.get("english")?.jsonPrimitive?.contentOrNull
-                ?: titleObj?.get("romaji")?.jsonPrimitive?.contentOrNull
-                ?: titleObj?.get("native")?.jsonPrimitive?.contentOrNull
-                ?: "Untitled"
-            val cover = obj["coverImage"]?.jsonObject
-            val poster = cover?.get("extraLarge")?.jsonPrimitive?.contentOrNull ?: cover?.get("large")?.jsonPrimitive?.contentOrNull
-            val banner = obj["bannerImage"]?.jsonPrimitive?.contentOrNull
-            val score = obj["averageScore"]?.jsonPrimitive?.intOrNull?.let { it / 10.0 }
-            val episodes = obj["episodes"]?.jsonPrimitive?.intOrNull
-            val format = obj["format"]?.jsonPrimitive?.contentOrNull
-            val status = obj["status"]?.jsonPrimitive?.contentOrNull
-            val year = obj["seasonYear"]?.jsonPrimitive?.intOrNull
-            val genres = obj["genres"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList()
+            val obj = el.objOrNull() ?: return@mapNotNull null
+            val id = obj["id"].intOrNull() ?: return@mapNotNull null
+            val titleObj = obj["title"].objOrNull()
+            val title = titleObj.string("english") ?: titleObj.string("romaji") ?: titleObj.string("native") ?: "Untitled"
+            val cover = obj["coverImage"].objOrNull()
+            val poster = cover.string("extraLarge") ?: cover.string("large")
+            val banner = obj.string("bannerImage")
+            val score = obj["averageScore"].intOrNull()?.let { it / 10.0 }
+            val episodes = obj["episodes"].intOrNull()
+            val format = obj.string("format")
+            val status = obj.string("status")
+            val year = obj["seasonYear"].intOrNull()
+            val genres = obj["genres"].arrOrNull()?.mapNotNull { it.stringOrNull() } ?: emptyList()
             AnimeCardUi(id, title, poster, banner, score, episodes, format, status, genres, year)
         }
     }
@@ -373,40 +381,53 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
                 genres
                 studios(isMain: true) { nodes { name } }
                 nextAiringEpisode { episode airingAt }
+                recommendations(perPage: 12, sort: RATING_DESC) {
+                  nodes { mediaRecommendation { id title { romaji english } coverImage { extraLarge large } bannerImage averageScore episodes format status seasonYear genres } }
+                }
+                relations {
+                  edges { relationType node { id title { romaji english } coverImage { extraLarge large } bannerImage averageScore episodes format status seasonYear genres type } }
+                }
               }
             }
         """.trimIndent()
         val vars = buildJsonObject { put("id", anilistId) }
         return when (val result = api.aniProxy(query, vars)) {
             is ApiResult.Success -> {
-                val media = result.data["data"]?.jsonObject?.get("Media")?.jsonObject
+                val media = result.data["data"].objOrNull()?.get("Media").objOrNull()
                     ?: return DetailUiState(loading = false, error = "Anime not found")
-                val titleObj = media["title"]?.jsonObject
-                val title = titleObj?.get("english")?.jsonPrimitive?.contentOrNull
-                    ?: titleObj?.get("romaji")?.jsonPrimitive?.contentOrNull
-                    ?: "Untitled"
-                val cover = media["coverImage"]?.jsonObject
-                val poster = cover?.get("extraLarge")?.jsonPrimitive?.contentOrNull ?: cover?.get("large")?.jsonPrimitive?.contentOrNull
-                val banner = media["bannerImage"]?.jsonPrimitive?.contentOrNull
-                val description = media["description"]?.jsonPrimitive?.contentOrNull?.replace(Regex("<[^>]*>"), "") ?: ""
-                val genres = media["genres"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList()
-                val studios = media["studios"]?.jsonObject?.get("nodes")?.jsonArray?.mapNotNull { it.jsonObject["name"]?.jsonPrimitive?.contentOrNull } ?: emptyList()
-                val next = media["nextAiringEpisode"]?.jsonObject
-                val nextEp = next?.get("episode")?.jsonPrimitive?.intOrNull
-                val nextAt = next?.get("airingAt")?.jsonPrimitive?.contentOrNull?.toLongOrNull()
+                val titleObj = media["title"].objOrNull()
+                val title = titleObj.string("english") ?: titleObj.string("romaji") ?: "Untitled"
+                val cover = media["coverImage"].objOrNull()
+                val poster = cover.string("extraLarge") ?: cover.string("large")
+                val banner = media.string("bannerImage")
+                val description = media.string("description")?.replace(Regex("<[^>]*>"), "") ?: ""
+                val genres = media["genres"].arrOrNull()?.mapNotNull { it.stringOrNull() } ?: emptyList()
+                val studios = media["studios"].objOrNull()?.get("nodes").arrOrNull()
+                    ?.mapNotNull { it.objOrNull().string("name") } ?: emptyList()
+                val next = media["nextAiringEpisode"].objOrNull()
+                val nextEp = next?.get("episode").intOrNull()
+                val nextAt = next?.get("airingAt")?.stringOrNull()?.toLongOrNull() ?: next?.get("airingAt").longOrNull()
+                val recommendations = media["recommendations"].objOrNull()?.get("nodes").arrOrNull()
+                    ?.mapNotNull { it.objOrNull()?.get("mediaRecommendation").objOrNull()?.toAnimeCardUi() } ?: emptyList()
+                val relations = media["relations"].objOrNull()?.get("edges").arrOrNull()
+                    ?.mapNotNull {
+                        val node = it.objOrNull()?.get("node").objOrNull() ?: return@mapNotNull null
+                        if (node.string("type") != "ANIME") return@mapNotNull null
+                        node.toAnimeCardUi()
+                    } ?: emptyList()
                 val card = AnimeCardUi(
                     id = anilistId,
                     title = title,
                     poster = poster,
                     banner = banner,
-                    score = media["averageScore"]?.jsonPrimitive?.intOrNull?.let { it / 10.0 },
-                    episodes = media["episodes"]?.jsonPrimitive?.intOrNull,
-                    format = media["format"]?.jsonPrimitive?.contentOrNull,
-                    status = media["status"]?.jsonPrimitive?.contentOrNull,
+                    score = media["averageScore"].intOrNull()?.let { it / 10.0 },
+                    episodes = media["episodes"].intOrNull(),
+                    format = media.string("format"),
+                    status = media.string("status"),
                     genres = genres,
-                    year = media["seasonYear"]?.jsonPrimitive?.intOrNull
+                    year = media["seasonYear"].intOrNull()
                 )
-                DetailUiState(loading = false, media = card, synopsis = description, banner = banner, studios = studios, nextAiringEpisode = nextEp, nextAiringAt = nextAt)
+                DetailUiState(loading = false, media = card, synopsis = description, banner = banner, studios = studios, nextAiringEpisode = nextEp, nextAiringAt = nextAt, recommendations = recommendations, relations = relations)
             }
             is ApiResult.Error -> DetailUiState(loading = false, error = result.message)
         }
@@ -456,10 +477,10 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
         }
     """.trimIndent()
 
-    private fun searchQuery() = """
-        query(${"$"}search: String) {
-          Page(page: 1, perPage: 24) {
-            media(search: ${"$"}search, type: ANIME, isAdult: false, sort: POPULARITY_DESC) {
+    private fun upcomingQuery() = """
+        query {
+          Page(page: 1, perPage: 20) {
+            media(sort: POPULARITY_DESC, status: NOT_YET_RELEASED, type: ANIME, isAdult: false) {
               id title { romaji english } coverImage { extraLarge large } bannerImage
               averageScore episodes format status seasonYear genres
             }
@@ -467,11 +488,42 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
         }
     """.trimIndent()
 
-    private fun trendingVars() = buildJsonObject { }
-    private fun seasonalVars() = buildJsonObject { }
-    private fun topRatedVars() = buildJsonObject { }
-    private fun recentlyUpdatedVars() = buildJsonObject { }
-    private fun searchVars(query: String) = buildJsonObject { put("search", query) }
+    private fun searchQuery() = """
+        query(${"$"}search: String, ${"$"}sort: [MediaSort]) {
+          Page(page: 1, perPage: 30) {
+            media(search: ${"$"}search, type: ANIME, isAdult: false, sort: ${"$"}sort) {
+              id title { romaji english } coverImage { extraLarge large } bannerImage
+              averageScore episodes format status seasonYear genres
+            }
+          }
+        }
+    """.trimIndent()
+}
+
+private fun JsonElement?.objOrNull(): JsonObject? = this as? JsonObject
+private fun JsonElement?.arrOrNull(): JsonArray? = this as? JsonArray
+private fun JsonElement?.stringOrNull(): String? = (this as? JsonPrimitive)?.contentOrNull
+private fun JsonElement?.intOrNull(): Int? = (this as? JsonPrimitive)?.intOrNull
+private fun JsonElement?.longOrNull(): Long? = (this as? JsonPrimitive)?.contentOrNull?.toLongOrNull()
+private fun JsonObject?.string(key: String): String? = this?.get(key).stringOrNull()
+
+private fun JsonObject.toAnimeCardUi(): AnimeCardUi? {
+    val id = this["id"].intOrNull() ?: return null
+    val titleObj = this["title"].objOrNull()
+    val title = titleObj.string("english") ?: titleObj.string("romaji") ?: titleObj.string("native") ?: "Untitled"
+    val cover = this["coverImage"].objOrNull()
+    return AnimeCardUi(
+        id = id,
+        title = title,
+        poster = cover.string("extraLarge") ?: cover.string("large"),
+        banner = this.string("bannerImage"),
+        score = this["averageScore"].intOrNull()?.let { it / 10.0 },
+        episodes = this["episodes"].intOrNull(),
+        format = this.string("format"),
+        status = this.string("status"),
+        genres = this["genres"].arrOrNull()?.mapNotNull { it.stringOrNull() } ?: emptyList(),
+        year = this["seasonYear"].intOrNull()
+    )
 }
 
 private fun currentYear(): Int = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)

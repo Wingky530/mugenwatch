@@ -1,6 +1,7 @@
 package com.mugenwatch.app.ui
 
 import android.net.Uri
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,9 +23,13 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
@@ -33,6 +38,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -40,6 +46,8 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -67,13 +75,13 @@ import com.mugenwatch.app.data.LibraryEntry
 
 private sealed class Route(val route: String, val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector) {
     object Home : Route("home", "Home", Icons.Filled.Home)
-    object Search : Route("search", "Search", Icons.Filled.Search)
+    object Schedule : Route("schedule", "Schedule", Icons.Filled.CalendarMonth)
     object Library : Route("library", "Library", Icons.Filled.Bookmark)
     object History : Route("history", "History", Icons.Filled.History)
     object Profile : Route("profile", "Profile", Icons.Filled.Person)
 }
 
-private val bottomRoutes = listOf(Route.Home, Route.Search, Route.Library, Route.History, Route.Profile)
+private val bottomRoutes = listOf(Route.Home, Route.Schedule, Route.Library, Route.History, Route.Profile)
 
 @Composable
 fun MugenWatchApp() {
@@ -107,11 +115,15 @@ fun MugenWatchApp() {
     ) { paddingValues ->
         NavHost(navController = navController, startDestination = Route.Home.route, modifier = Modifier.padding(paddingValues)) {
             composable(Route.Home.route) {
-                HomeScreen(vm = vm, onOpenSearch = { navigateToTab(Route.Search.route) }, onOpenDetail = { id -> navController.navigate("detail/$id") })
+                HomeScreen(
+                    vm = vm,
+                    onOpenSearch = { navController.navigate("search") },
+                    onOpenDetail = { id -> navController.navigate("detail/$id") },
+                    onOpenSchedule = { navigateToTab(Route.Schedule.route) }
+                )
             }
-            composable(Route.Search.route) {
-                SearchScreen(vm = vm, onOpenDetail = { id -> navController.navigate("detail/$id") })
-            }
+            composable("search") { SearchScreen(vm = vm, onOpenDetail = { id -> navController.navigate("detail/$id") }) }
+            composable(Route.Schedule.route) { ScheduleScreen(vm = vm, onOpenDetail = { id -> navController.navigate("detail/$id") }) }
             composable(Route.Library.route) { LibraryScreen(vm = vm, onOpenDetail = { id -> navController.navigate("detail/$id") }) }
             composable(Route.History.route) { HistoryScreen(vm = vm, onOpenWatch = { animeId, anilistId, episode, title, poster -> navController.navigate("watch/${Uri.encode(animeId)}/${Uri.encode(episode)}/${anilistId ?: -1}/${Uri.encode(title)}/${Uri.encode(poster ?: "")}") }) }
             composable(Route.Profile.route) { ProfileScreen(vm = vm) }
@@ -119,7 +131,7 @@ fun MugenWatchApp() {
                 val id = backStackEntry.arguments?.getInt("id") ?: 0
                 DetailScreen(vm = vm, anilistId = id, onPlay = { allanimeId, episode, title, poster, anilistId ->
                     navController.navigate("watch/${Uri.encode(allanimeId ?: "")}/${Uri.encode(episode)}/${anilistId}/${Uri.encode(title)}/${Uri.encode(poster ?: "")}")
-                })
+                }, onOpenDetail = { navController.navigate("detail/$it") })
             }
             composable(
                 "watch/{animeId}/{episode}/{anilistId}/{title}/{poster}",
@@ -144,25 +156,55 @@ fun MugenWatchApp() {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun HomeScreen(vm: MugenWatchViewModel, onOpenSearch: () -> Unit, onOpenDetail: (Int) -> Unit) {
+private fun HomeScreen(vm: MugenWatchViewModel, onOpenSearch: () -> Unit, onOpenDetail: (Int) -> Unit, onOpenSchedule: () -> Unit) {
     val state by vm.home.collectAsState()
     val history by vm.history.collectAsState()
+    val heroItems = state.hero.ifEmpty { state.trending.take(5) }
+    val pagerState = rememberPagerState(pageCount = { heroItems.size.coerceAtLeast(1) })
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         item {
-            Box(modifier = Modifier.fillMaxWidth().height(280.dp).background(MaterialTheme.colorScheme.surface)) {
-                val hero = state.hero.firstOrNull()
-                if (hero?.banner != null || hero?.poster != null) {
-                    AsyncImage(model = hero?.banner ?: hero?.poster, contentDescription = hero?.title, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                    Box(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, MaterialTheme.colorScheme.background))))
-                }
-                Column(modifier = Modifier.align(Alignment.BottomStart).padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Mugen Watch", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
-                    Text(hero?.title ?: "Watch anime without browser barriers.", style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = onOpenSearch) { Text("Search") }
-                        hero?.let { OutlinedButton(onClick = { onOpenDetail(it.id) }) { Text("Open") } }
+            Box(modifier = Modifier.fillMaxWidth().height(340.dp).background(MaterialTheme.colorScheme.surface)) {
+                if (heroItems.isNotEmpty()) {
+                    HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
+                        val hero = heroItems[page]
+                        Box(modifier = Modifier.fillMaxSize().clickable { onOpenDetail(hero.id) }) {
+                            AsyncImage(model = hero.banner ?: hero.poster, contentDescription = hero.title, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                            Box(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xAA0B0E1A), MaterialTheme.colorScheme.background))))
+                            Column(modifier = Modifier.align(Alignment.BottomStart).padding(20.dp).padding(end = 40.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(hero.format ?: "ANIME", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+                                Text(hero.title, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(listOfNotNull(hero.year?.toString(), hero.status, hero.score?.let { "★ ${"%.1f".format(it)}" }).joinToString(" • "), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(onClick = { onOpenDetail(hero.id) }) { Text("Watch") }
+                                    OutlinedButton(onClick = onOpenSearch) { Text("Search") }
+                                }
+                            }
+                        }
                     }
+                } else {
+                    Column(modifier = Modifier.align(Alignment.BottomStart).padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Mugen Watch", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
+                        Text("Watch anime without browser barriers.", style = MaterialTheme.typography.titleLarge)
+                        Button(onClick = onOpenSearch) { Text("Search") }
+                    }
+                }
+                if (heroItems.size > 1) {
+                    Row(modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        repeat(heroItems.size) { index ->
+                            Box(modifier = Modifier.size(if (pagerState.currentPage == index) 18.dp else 8.dp, 8.dp).clip(CircleShape).background(if (pagerState.currentPage == index) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.35f)))
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).clickable { onOpenSearch() }, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Search, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(12.dp))
+                    Text("Search anime...", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -173,24 +215,39 @@ private fun HomeScreen(vm: MugenWatchViewModel, onOpenSearch: () -> Unit, onOpen
             item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(history.take(10)) { entry ->
-                        ContinueCard(entry = entry, onClick = { onOpenDetail(entry.anilistId ?: 0) })
+                        ContinueCard(entry = entry, onClick = { if ((entry.anilistId ?: 0) > 0) onOpenDetail(entry.anilistId!!) })
                     }
                 }
             }
         }
-        item { SectionTitle("Trending Now") }
-        item { AnimeRow(items = state.trending, onOpenDetail = onOpenDetail) }
-        item { SectionTitle("Recently Updated") }
+        item { SectionHeader("Recently Updated", onClick = null) }
         item { AnimeRow(items = state.recentlyUpdated, onOpenDetail = onOpenDetail) }
-        item { SectionTitle("This Season") }
+        item {
+            Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).clickable { onOpenSchedule() }, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.CalendarMonth, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(12.dp))
+                    Column { Text("Schedule"); Text("See what airs this week", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
+            }
+        }
+        item { SectionHeader("This Season", onClick = null) }
         item { AnimeRow(items = state.seasonal, onOpenDetail = onOpenDetail) }
-        item { SectionTitle("Top Rated") }
+        item { SectionHeader("Upcoming", onClick = null) }
+        item { AnimeRow(items = state.upcoming, onOpenDetail = onOpenDetail) }
+        item { SectionHeader("Top Rated", onClick = null) }
         item { AnimeRow(items = state.topRated, onOpenDetail = onOpenDetail) }
+        item { SectionHeader("Trending Now", onClick = null) }
+        item { AnimeRow(items = state.trending, onOpenDetail = onOpenDetail) }
     }
 }
 
-@Composable private fun SectionTitle(text: String) {
-    Text(text, modifier = Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.titleLarge)
+@Composable private fun SectionTitle(text: String) { Text(text, modifier = Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.titleLarge) }
+@Composable private fun SectionHeader(text: String, onClick: (() -> Unit)?) {
+    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+        if (onClick != null) Text("See all", color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickable(onClick = onClick))
+    }
 }
 
 @Composable
@@ -208,7 +265,7 @@ private fun AnimePosterCard(item: AnimeCardUi, onClick: () -> Unit) {
         }
         Spacer(Modifier.height(8.dp))
         Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-        Text(item.format ?: item.status ?: "", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+        Text(listOfNotNull(item.format, item.year?.toString()).joinToString(" • "), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1)
     }
 }
 
@@ -227,10 +284,25 @@ private fun ContinueCard(entry: com.mugenwatch.app.data.model.WatchHistoryEntryD
 @Composable
 private fun SearchScreen(vm: MugenWatchViewModel, onOpenDetail: (Int) -> Unit) {
     val state by vm.search.collectAsState()
+    val history by vm.searchHistory.collectAsState()
     Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Search", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
         OutlinedTextField(value = state.query, onValueChange = vm::updateQuery, modifier = Modifier.fillMaxWidth(), label = { Text("Search anime") }, singleLine = true)
-        Button(onClick = vm::search, enabled = !state.loading) { Text(if (state.loading) "Searching..." else "Search") }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = vm::search, enabled = !state.loading) { Text(if (state.loading) "Searching..." else "Search") }
+            listOf("POPULARITY_DESC" to "Popular", "SCORE_DESC" to "Score", "TRENDING_DESC" to "Trending").forEach { (value, label) ->
+                FilterChip(selected = state.sort == value, onClick = { vm.updateSort(value); if (state.query.isNotBlank()) vm.search() }, label = { Text(label) })
+            }
+        }
+        if (state.query.isBlank() && history.isNotEmpty()) {
+            Text("Recent searches", style = MaterialTheme.typography.titleMedium)
+            history.take(8).forEach { item ->
+                Row(modifier = Modifier.fillMaxWidth().clickable { vm.updateQuery(item); vm.search() }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(item, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Use", color = MaterialTheme.colorScheme.primary)
+                }
+            }
+        }
         if (state.loading) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -241,7 +313,7 @@ private fun SearchScreen(vm: MugenWatchViewModel, onOpenDetail: (Int) -> Unit) {
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(item.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text(listOfNotNull(item.format, item.status).joinToString(" • "), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(listOfNotNull(item.format, item.status, item.year?.toString()).joinToString(" • "), color = MaterialTheme.colorScheme.onSurfaceVariant)
                             item.score?.let { Text("Score ${"%.1f".format(it)}", color = MaterialTheme.colorScheme.primary) }
                         }
                     }
@@ -252,7 +324,38 @@ private fun SearchScreen(vm: MugenWatchViewModel, onOpenDetail: (Int) -> Unit) {
 }
 
 @Composable
-private fun DetailScreen(vm: MugenWatchViewModel, anilistId: Int, onPlay: (String?, String, String, String?, Int) -> Unit) {
+private fun ScheduleScreen(vm: MugenWatchViewModel, onOpenDetail: (Int) -> Unit) {
+    val state by vm.schedule.collectAsState()
+    val days = listOf("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+    Column(modifier = Modifier.fillMaxSize()) {
+        Text("Schedule", modifier = Modifier.padding(16.dp), style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
+        ScrollableTabRow(selectedTabIndex = days.indexOf(state.day).coerceAtLeast(0), edgePadding = 12.dp) {
+            days.forEach { day ->
+                Tab(selected = state.day == day, onClick = { vm.loadSchedule(day) }, text = { Text(day.replaceFirstChar { it.uppercase() }.take(3)) })
+            }
+        }
+        if (state.loading) Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        state.error?.let { Text(it, modifier = Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(state.items) { item ->
+                val title = item.title?.english ?: item.title?.romaji ?: item.title?.native ?: "Untitled"
+                Card(modifier = Modifier.fillMaxWidth().clickable { item.id?.let(onOpenDetail) }) {
+                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        AsyncImage(model = item.coverImage?.large ?: item.coverImage?.extraLarge, contentDescription = title, modifier = Modifier.width(72.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop)
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text("Episode ${item.episode ?: "?"}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailScreen(vm: MugenWatchViewModel, anilistId: Int, onPlay: (String?, String, String, String?, Int) -> Unit, onOpenDetail: (Int) -> Unit) {
     val state by vm.detail.collectAsState()
     val library by vm.library.collectAsState()
     LaunchedEffect(anilistId) { vm.loadDetail(anilistId) }
@@ -270,15 +373,14 @@ private fun DetailScreen(vm: MugenWatchViewModel, anilistId: Int, onPlay: (Strin
             item {
                 Column(modifier = Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(media.title, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary)
-                    Text(listOfNotNull(media.format, media.status, media.year?.toString()).joinToString(" • "), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(listOfNotNull(media.format, media.status, media.year?.toString(), media.score?.let { "★ ${"%.1f".format(it)}" }).joinToString(" • "), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (media.genres.isNotEmpty()) Text(media.genres.joinToString(", "), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (state.synopsis.isNotBlank()) Text(state.synopsis, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 6, overflow = TextOverflow.Ellipsis)
+                    if (state.synopsis.isNotBlank()) Text(state.synopsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     val inLibrary = library.any { it.anilistId == media.id }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = {
                             vm.toggleLibrary(LibraryEntry(animeId = state.allanimeId ?: "anilist:${media.id}", anilistId = media.id, title = media.title, poster = media.poster, banner = state.banner, score = media.score, format = media.format, status = media.status, episodes = media.episodes, genres = media.genres))
                         }) { Text(if (inLibrary) "In Library" else "Add to Library") }
-                        OutlinedButton(onClick = vm::refreshUser) { Text("Refresh") }
                     }
                 }
             }
@@ -294,6 +396,14 @@ private fun DetailScreen(vm: MugenWatchViewModel, anilistId: Int, onPlay: (Strin
                         Text("Play", color = MaterialTheme.colorScheme.primary)
                     }
                 }
+            }
+            if (state.relations.isNotEmpty()) {
+                item { SectionTitle("Relations") }
+                item { AnimeRow(items = state.relations, onOpenDetail = onOpenDetail) }
+            }
+            if (state.recommendations.isNotEmpty()) {
+                item { SectionTitle("Recommendations") }
+                item { AnimeRow(items = state.recommendations, onOpenDetail = onOpenDetail) }
             }
         }
     }
@@ -323,7 +433,7 @@ private fun WatchScreen(vm: MugenWatchViewModel, animeId: String?, episode: Stri
         }
         if (state.servers.isNotEmpty()) {
             Text("Servers", style = MaterialTheme.typography.titleMedium)
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.height(220.dp)) {
                 items(state.servers) { server ->
                     Card(modifier = Modifier.fillMaxWidth().clickable { vm.selectServer(server) }) {
                         Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -343,10 +453,7 @@ private fun WatchScreen(vm: MugenWatchViewModel, animeId: String?, episode: Stri
 @Composable
 private fun LibraryScreen(vm: MugenWatchViewModel, onOpenDetail: (Int) -> Unit) {
     val library by vm.library.collectAsState()
-    if (library.isEmpty()) {
-        SimpleScreen("Library", "Your saved anime will appear here.")
-        return
-    }
+    if (library.isEmpty()) { SimpleScreen("Library", "Your saved anime will appear here."); return }
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Text("Library", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary) }
         items(library) { entry ->
@@ -367,12 +474,14 @@ private fun LibraryScreen(vm: MugenWatchViewModel, onOpenDetail: (Int) -> Unit) 
 @Composable
 private fun HistoryScreen(vm: MugenWatchViewModel, onOpenWatch: (String, Int?, String, String, String?) -> Unit) {
     val history by vm.history.collectAsState()
-    if (history.isEmpty()) {
-        SimpleScreen("History", "Your watch history will appear here.")
-        return
-    }
+    if (history.isEmpty()) { SimpleScreen("History", "Your watch history will appear here."); return }
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { Text("History", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary) }
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("History", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
+                OutlinedButton(onClick = { vm.deleteHistory(null) }) { Text("Clear") }
+            }
+        }
         items(history) { entry ->
             Card(modifier = Modifier.fillMaxWidth().clickable { onOpenWatch(entry.animeId, entry.anilistId, entry.episode, entry.animeName, entry.thumbnail) }) {
                 Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
