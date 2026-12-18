@@ -1,6 +1,13 @@
 package com.mugenwatch.app.data
 
 import android.content.Context
+import com.mugenwatch.app.data.model.SourceCatalogResponse
+import com.mugenwatch.app.data.model.SourceDefinitionDto
+import com.mugenwatch.app.data.model.SourceDetailDto
+import com.mugenwatch.app.data.model.SourceDetailResponse
+import com.mugenwatch.app.data.model.SourceEpisodeDto
+import com.mugenwatch.app.data.model.SourceSearchItemDto
+import com.mugenwatch.app.data.model.SourceSearchResponse
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
@@ -51,6 +58,11 @@ data class SearchItem(
 @Serializable
 data class ServersResponse(
     val title: String? = null,
+    val episode: String? = null,
+    val thumbnail: String? = null,
+    val mode: String? = null,
+    val source: String? = null,
+    val baseUrl: String? = null,
     val servers: List<ServerDto> = emptyList()
 )
 
@@ -114,13 +126,54 @@ class MugenApi(context: Context) {
         }
     }
 
+    suspend fun sourceCatalog(): ApiResult<List<SourceDefinitionDto>> = withContext(Dispatchers.IO) {
+        getJson<SourceCatalogResponse>("${ApiConfig.BASE_URL}/api/sources").map { it.sources }
+    }
+
+    suspend fun searchSource(sourceId: String, baseUrl: String, query: String): ApiResult<List<SourceSearchItemDto>> =
+        withContext(Dispatchers.IO) {
+            val url = "${ApiConfig.BASE_URL}/api/sources/search?source=${encode(sourceId)}&baseUrl=${encode(baseUrl)}&q=${encode(query)}"
+            getJson<SourceSearchResponse>(url).map { it.results }
+        }
+
+    suspend fun sourceDetail(sourceId: String, baseUrl: String, id: String, title: String? = null, poster: String? = null): ApiResult<SourceDetailDto> =
+        withContext(Dispatchers.IO) {
+            val params = mutableListOf(
+                "source=${encode(sourceId)}",
+                "baseUrl=${encode(baseUrl)}",
+                "id=${encode(id)}"
+            )
+            title?.takeIf { it.isNotBlank() }?.let { params.add("title=${encode(it)}") }
+            poster?.takeIf { it.isNotBlank() }?.let { params.add("poster=${encode(it)}") }
+            getJson<SourceDetailResponse>("${ApiConfig.BASE_URL}/api/sources/detail?${params.joinToString("&")}")
+                .map { it.detail ?: SourceDetailDto() }
+        }
+
+    suspend fun sourceEpisodes(sourceId: String, baseUrl: String, id: String, title: String? = null, poster: String? = null): ApiResult<List<SourceEpisodeDto>> =
+        withContext(Dispatchers.IO) {
+            val params = mutableListOf(
+                "source=${encode(sourceId)}",
+                "baseUrl=${encode(baseUrl)}",
+                "id=${encode(id)}"
+            )
+            title?.takeIf { it.isNotBlank() }?.let { params.add("title=${encode(it)}") }
+            poster?.takeIf { it.isNotBlank() }?.let { params.add("poster=${encode(it)}") }
+            getJson<com.mugenwatch.app.data.model.SourceEpisodesResponse>("${ApiConfig.BASE_URL}/api/sources/episodes?${params.joinToString("&")}")
+                .map { it.episodes }
+        }
+
     suspend fun servers(
         id: String,
         episode: String,
         mode: String = "sub-id",
         anilistId: String? = null,
         nocache: Boolean = false,
-        probe: Boolean = false
+        probe: Boolean = false,
+        source: String? = null,
+        baseUrl: String? = null,
+        title: String? = null,
+        englishTitle: String? = null,
+        romajiTitle: String? = null
     ): ApiResult<ServersResponse> = withContext(Dispatchers.IO) {
         val params = mutableListOf(
             "id=${encode(id)}",
@@ -130,6 +183,11 @@ class MugenApi(context: Context) {
         anilistId?.let { params.add("anilistId=${encode(it)}") }
         if (nocache) params.add("nocache=1")
         if (probe) params.add("probe=1")
+        source?.let { params.add("source=${encode(it)}") }
+        baseUrl?.let { params.add("baseUrl=${encode(it)}") }
+        title?.let { params.add("title=${encode(it)}") }
+        englishTitle?.let { params.add("englishTitle=${encode(it)}") }
+        romajiTitle?.let { params.add("romajiTitle=${encode(it)}") }
         getJson<ServersResponse>("${ApiConfig.BASE_URL}/api/anime/servers?${params.joinToString("&")}")
     }
 
