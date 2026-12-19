@@ -277,6 +277,7 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
     private var discordRpc: DiscordRpc? = null
     private val discordImageUploader = DiscordImageUploader()
     private var lastPresenceKey: String? = null
+    private val discordImageCache = mutableMapOf<String, String>()
 
     private val _user = MutableStateFlow<UserDto?>(null)
     val user: StateFlow<UserDto?> = _user.asStateFlow()
@@ -646,44 +647,50 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
         if (key == lastPresenceKey && isPlaying) return
         lastPresenceKey = key
         viewModelScope.launch {
-            val rpc = discordRpc ?: return@launch
-            if (!isPlaying) {
-                rpc.clear()
-                return@launch
-            }
-            val largeImage = poster?.let { url ->
-                discordImageUploader.upload(
-                    withContext(Dispatchers.IO) {
-                        java.net.URL(url).openStream().use { it.readBytes() }
+            try {
+                val rpc = discordRpc ?: return@launch
+                if (!isPlaying) {
+                    runCatching { rpc.clear() }
+                    return@launch
+                }
+                val largeImage = withContext(Dispatchers.IO) {
+                    poster?.let { url ->
+                        discordImageCache[url] ?: runCatching {
+                            java.net.URL(url).openStream().use { it.readBytes() }
+                        }.getOrNull()?.let { bytes ->
+                            discordImageUploader.upload(bytes)
+                        }?.also { uploaded -> discordImageCache[url] = uploaded }
                     }
+                }
+                val start = System.currentTimeMillis() - positionMs.coerceAtLeast(0L)
+                val end = if (durationMs > 0) start + durationMs else null
+                rpc.newActivity(
+                    DiscordRpc.Activity(
+                        applicationId = DiscordRpc.APPLICATION_ID,
+                        name = "MugenWatch",
+                        platform = "android",
+                        type = 3, // Watching
+                        details = title.take(128),
+                        state = "Episode $episode".take(128),
+                        assets = DiscordRpc.Activity.Assets(
+                            largeImage = largeImage ?: DiscordRpc.PLAY_IMG,
+                            largeText = title.take(128),
+                            smallImage = DiscordRpc.PLAY_IMG,
+                            smallText = "MugenWatch"
+                        ),
+                        timestamps = DiscordRpc.Activity.Timestamps(start, end)
+                    )
                 )
+            } catch (_: Exception) {
+                // RPC must never crash playback
             }
-            val start = System.currentTimeMillis() - positionMs.coerceAtLeast(0L)
-            val end = if (durationMs > 0) start + durationMs else null
-            rpc.newActivity(
-                DiscordRpc.Activity(
-                    applicationId = DiscordRpc.APPLICATION_ID,
-                    name = "MugenWatch",
-                    platform = "android",
-                    type = 3, // Watching
-                    details = title.take(128),
-                    state = "Episode $episode".take(128),
-                    assets = DiscordRpc.Activity.Assets(
-                        largeImage = largeImage ?: DiscordRpc.PLAY_IMG,
-                        largeText = title.take(128),
-                        smallImage = DiscordRpc.PLAY_IMG,
-                        smallText = "MugenWatch"
-                    ),
-                    timestamps = DiscordRpc.Activity.Timestamps(start, end)
-                )
-            )
         }
     }
 
     fun clearDiscordPresence() {
         if (lastPresenceKey == null) return
         lastPresenceKey = null
-        viewModelScope.launch { discordRpc?.clear() }
+        viewModelScope.launch { runCatching { discordRpc?.clear() } }
     }
 
     // ─── Search (tokenized hybrid search like SearchPage.tsx) ───────

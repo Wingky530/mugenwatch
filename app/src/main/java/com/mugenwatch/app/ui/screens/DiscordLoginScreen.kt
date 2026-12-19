@@ -33,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.mugenwatch.app.data.ApiConfig
 import com.mugenwatch.app.ui.MugenWatchViewModel
 import com.mugenwatch.app.ui.theme.CerydraTheme
 
@@ -50,6 +51,7 @@ fun DiscordLoginScreen(
 ) {
     val colors = CerydraTheme.colors
     val status = remember { mutableStateOf("Membuka Discord…") }
+    val rpcToken = remember { mutableStateOf<String?>(null) }
 
     Column(modifier = Modifier.fillMaxSize().background(colors.background)) {
         Row(
@@ -82,9 +84,17 @@ fun DiscordLoginScreen(
 
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
-                                if (url != null && view != null && (url.endsWith("/app") || url.startsWith("https://discord.com/app"))) {
+                                if (url == null || view == null) return
+                                if (url.endsWith("/app") || url.startsWith("https://discord.com/app")) {
                                     status.value = "Mengambil token…"
                                     view.loadUrl(JS_SNIPPET)
+                                } else if (rpcToken.value != null && url.startsWith(ApiConfig.BASE_URL) && !url.contains("/api/auth/")) {
+                                    // OAuth cerydra completed — sync session cookie
+                                    val cm = android.webkit.CookieManager.getInstance()
+                                    vm.api.cookieJar.syncFromWebView(ApiConfig.BASE_URL, cm.getCookie(ApiConfig.BASE_URL))
+                                    vm.refreshUser()
+                                    status.value = "Login berhasil"
+                                    onDone()
                                 }
                             }
                         }
@@ -99,12 +109,14 @@ fun DiscordLoginScreen(
                                 if (token.length > 50) {
                                     vm.setDiscordToken(token)
                                     vm.setDiscordRpcEnabled(true)
-                                    onDone()
+                                    rpcToken.value = token
+                                    status.value = "Menghubungkan akun cerydra…"
+                                    view.visibility = View.VISIBLE
+                                    view.loadUrl("${ApiConfig.BASE_URL}/api/auth/discord")
                                 } else {
                                     status.value = "Gagal ambil token. Coba 'Paste token manual' di Profile."
                                 }
                                 result.confirm()
-                                view.visibility = View.GONE
                                 return true
                             }
                         }
@@ -113,7 +125,7 @@ fun DiscordLoginScreen(
                 },
                 modifier = Modifier.fillMaxSize()
             )
-            if (status.value.contains("Membuka") || status.value.contains("Mengambil")) {
+            if (status.value.contains("Membuka") || status.value.contains("Mengambil") || status.value.contains("Menghubungkan")) {
                 Column(
                     modifier = Modifier.align(Alignment.Center)
                         .background(Color.Black.copy(alpha = 0.7f), androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
