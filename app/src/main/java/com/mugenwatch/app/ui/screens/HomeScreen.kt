@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.animation.core.animateDpAsState
 import com.mugenwatch.app.data.GenreBentoUi
 import com.mugenwatch.app.ui.AnimeCardUi
 import com.mugenwatch.app.ui.MugenWatchViewModel
@@ -324,7 +325,7 @@ fun HomeScreen(
                         ) {
                             repeat(heroItems.size) { idx ->
                                 val active = pagerState.currentPage == idx
-                                val dotWidth by androidx.compose.animation.animateDpAsState(
+                                val dotWidth by animateDpAsState(
                                     targetValue = if (active) 28.dp else 8.dp,
                                     animationSpec = androidx.compose.animation.core.tween(260, easing = androidx.compose.animation.core.FastOutSlowInEasing),
                                     label = "heroDotWidth$idx"
