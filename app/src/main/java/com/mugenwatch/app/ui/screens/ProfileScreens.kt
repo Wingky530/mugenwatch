@@ -49,6 +49,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -96,6 +97,8 @@ fun ProfileScreen(
     val user by vm.user.collectAsState()
     val discordToken by vm.discordToken.collectAsState()
     val discordRpcEnabled by vm.discordRpcEnabled.collectAsState()
+    var showTokenDialog by remember { mutableStateOf(false) }
+    var tokenInput by remember { mutableStateOf("") }
     var confirmLogout by remember { mutableStateOf(false) }
     var confirmMalDisconnect by remember { mutableStateOf(false) }
 
@@ -209,6 +212,14 @@ fun ProfileScreen(
                             colors = SwitchDefaults.colors(checkedThumbColor = colors.primary, checkedTrackColor = colors.primary.copy(alpha = 0.4f))
                         )
                     }
+                    MenuDivider()
+                    MenuRowItem(
+                        icon = Icons.Filled.Code,
+                        title = "Paste token manual",
+                        subtitle = "Kalau WebView gagal, tempel token dari Discord desktop",
+                        onClick = { tokenInput = discordToken.orEmpty(); showTokenDialog = true },
+                        showChevron = false
+                    )
                     MenuDivider()
                     MenuRowItem(
                         icon = Icons.Filled.LinkOff,
@@ -352,6 +363,43 @@ fun ProfileScreen(
                 }
             },
             dismissButton = { TextButton(onClick = { confirmMalDisconnect = false }) { Text("Cancel", color = colors.onSurfaceVariant) } }
+        )
+    }
+
+    if (showTokenDialog) {
+        AlertDialog(
+            onDismissRequest = { showTokenDialog = false },
+            containerColor = colors.surfaceContainerHigh,
+            title = { Text("Paste Discord token", color = Color.White, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Ambil dari Discord desktop: DevTools (Ctrl+Shift+I) → Application → Local Storage → discord.com → nilai 'token'. Atau dari localStorage WebView.",
+                        color = colors.onSurfaceVariant,
+                        fontSize = 11.sp
+                    )
+                    OutlinedTextField(
+                        value = tokenInput,
+                        onValueChange = { tokenInput = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("Discord token") }
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val t = tokenInput.trim()
+                    if (t.length > 50) {
+                        vm.setDiscordToken(t)
+                        vm.setDiscordRpcEnabled(true)
+                        showTokenDialog = false
+                    }
+                }) {
+                    Text("Save", color = colors.primary, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = { TextButton(onClick = { showTokenDialog = false }) { Text("Cancel", color = colors.onSurfaceVariant) } }
         )
     }
 }
@@ -817,6 +865,8 @@ fun AuthWebViewScreen(
                 WebView(ctx).apply {
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
+                    settings.userAgentString =
+                        "Mozilla/5.0 (Linux; Android 2; Jeff Bezos) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/66.0.3359.158 Mobile Safari/537.36"
                     val cm = CookieManager.getInstance()
                     cm.setAcceptCookie(true)
                     cm.setAcceptThirdPartyCookies(this, true)
