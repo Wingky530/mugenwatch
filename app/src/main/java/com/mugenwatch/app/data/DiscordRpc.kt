@@ -233,6 +233,7 @@ class DiscordRpc(
             repeat(length) { append(chars[Random.nextInt(chars.length)]) }
         }
 
+        @OptIn(kotlin.io.encoding.ExperimentalEncodingApi::class)
         private fun challenge(code: String): String {
             val digest = MessageDigest.getInstance("SHA-256").digest(code.toByteArray(StandardCharsets.UTF_8))
             return Base64.encode(digest).replace("=", "").replace("+", "-").replace("/", "_")
@@ -264,13 +265,14 @@ class DiscordImageUploader {
             val req = Request.Builder().url("https://tmpfiles.org/api/v1/upload").post(body).build()
             val res = client.newCall(req).execute()
             val text = res.body?.string().orEmpty()
-            @Serializable
-            data class Resp(val status: String? = null, val data: Data? = null)
-            @Serializable
-            data class Data(val url: String? = null)
-            Json.decodeFromString<Resp>(text).data?.url?.replace("org/", "org/dl/")
+            Json.decodeFromString<UploadResponse>(text).data?.url?.replace("org/", "org/dl/")
         } catch (_: Exception) {
             null
         }
     }
+
+    @Serializable
+    private data class UploadResponse(val status: String? = null, val data: UploadData? = null)
+    @Serializable
+    private data class UploadData(val url: String? = null)
 }

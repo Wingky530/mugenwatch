@@ -62,7 +62,7 @@ fun DiscordLoginScreen(
                     webViewClient = object : WebViewClient() {
                         override fun onPageFinished(view: WebView?, url: String?) {
                             super.onPageFinished(view, url)
-                            if (url != null && url.startsWith("https://discord.com/app")) {
+                            if (url != null && url.startsWith("https://discord.com/app") && view != null) {
                                 view.evaluateJavascript(
                                     """
                                     (function() {
