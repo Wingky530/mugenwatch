@@ -66,6 +66,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import androidx.compose.ui.platform.LocalContext
 import com.mugenwatch.app.data.GenreBentoUi
 import com.mugenwatch.app.ui.AnimeCardUi
 import com.mugenwatch.app.ui.MugenWatchViewModel
@@ -113,13 +115,16 @@ fun HomeScreen(
     val heroItems = state.hero
     val pagerState = rememberPagerState(pageCount = { heroItems.size.coerceAtLeast(1) })
 
-    // Auto-scroll hero every 7 seconds like HeroCarousel.tsx
-    LaunchedEffect(heroItems.size) {
-        if (heroItems.size <= 1) return@LaunchedEffect
+    LaunchedEffect(heroItems.size, pagerState.isScrollInProgress) {
+        if (heroItems.size <= 1 || pagerState.isScrollInProgress) return@LaunchedEffect
         while (true) {
             delay(7000)
+            if (pagerState.isScrollInProgress) break
             val next = (pagerState.currentPage + 1) % heroItems.size
-            pagerState.animateScrollToPage(next)
+            pagerState.animateScrollToPage(
+                page = next,
+                animationSpec = androidx.compose.animation.core.tween(durationMillis = 520, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+            )
         }
     }
 
@@ -170,7 +175,11 @@ fun HomeScreen(
                         val activeHero = heroItems.getOrNull(pagerState.currentPage) ?: heroItems.first()
                         val hasBanner = !activeHero.banner.isNullOrBlank()
                         AsyncImage(
-                            model = activeHero.banner ?: activeHero.poster,
+                            model = ImageRequest.Builder(LocalContext.current)
+                                .data(activeHero.banner ?: activeHero.poster)
+                                .crossfade(180)
+                                .size(960, 540)
+                                .build(),
                             contentDescription = null,
                             modifier = Modifier
                                 .fillMaxSize()
@@ -289,7 +298,11 @@ fun HomeScreen(
 
                                 // Right: 2:3 Poster
                                 AsyncImage(
-                                    model = hero.poster,
+                                    model = ImageRequest.Builder(LocalContext.current)
+                                        .data(hero.poster)
+                                        .crossfade(150)
+                                        .size(360, 540)
+                                        .build(),
                                     contentDescription = heroTitle,
                                     modifier = Modifier
                                         .width(114.dp)
@@ -302,7 +315,6 @@ fun HomeScreen(
                             }
                         }
 
-                        // Elongated pill pagination dots
                         Row(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
@@ -312,15 +324,26 @@ fun HomeScreen(
                         ) {
                             repeat(heroItems.size) { idx ->
                                 val active = pagerState.currentPage == idx
+                                val dotWidth by androidx.compose.animation.animateDpAsState(
+                                    targetValue = if (active) 28.dp else 8.dp,
+                                    animationSpec = androidx.compose.animation.core.tween(260, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                                    label = "heroDotWidth$idx"
+                                )
+                                val dotColor by androidx.compose.animation.animateColorAsState(
+                                    targetValue = if (active) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.55f),
+                                    animationSpec = androidx.compose.animation.core.tween(260),
+                                    label = "heroDotColor$idx"
+                                )
                                 Box(
                                     modifier = Modifier
-                                        .width(if (active) 28.dp else 8.dp)
+                                        .width(dotWidth)
                                         .height(7.dp)
                                         .clip(RoundedCornerShape(999.dp))
-                                        .background(if (active) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.55f))
+                                        .background(dotColor)
                                         .clickable { scope.launch { pagerState.animateScrollToPage(idx) } }
                                 )
                             }
+                        }
                         }
                     }
                 }

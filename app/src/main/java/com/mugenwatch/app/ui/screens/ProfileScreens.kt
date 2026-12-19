@@ -6,7 +6,6 @@ import android.net.Uri
 import android.webkit.CookieManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -65,7 +64,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -73,7 +71,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
-import com.mugenwatch.app.R
 import com.mugenwatch.app.data.ApiConfig
 import com.mugenwatch.app.ui.MugenWatchViewModel
 import com.mugenwatch.app.ui.theme.CerydraTheme
@@ -260,12 +257,15 @@ fun ProfileScreen(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.cerydra_logo),
-                    contentDescription = "Cerydra Logo",
-                    modifier = Modifier.size(72.dp),
-                    contentScale = ContentScale.Fit
-                )
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(colors.surfaceContainerHigh),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("MW", fontSize = 22.sp, fontWeight = FontWeight.Black, color = colors.primary)
+                }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text("v.0.1.0", fontSize = 12.sp, color = colors.onSurfaceVariant.copy(alpha = 0.6f))
             }
@@ -660,18 +660,18 @@ fun AboutScreen(onBack: () -> Unit) {
         ) {
             item {
                 Column(modifier = Modifier.fillMaxWidth().padding(top = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Image(
-                        painter = painterResource(id = R.drawable.cerydra_logo),
-                        contentDescription = "Cerydra Logo",
-                        modifier = Modifier.size(88.dp),
-                        contentScale = ContentScale.Fit
-                    )
+                    Box(
+                        modifier = Modifier.size(88.dp).clip(RoundedCornerShape(22.dp)).background(colors.surfaceContainerHigh),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("MW", fontSize = 26.sp, fontWeight = FontWeight.Black, color = colors.primary)
+                    }
                     Spacer(modifier = Modifier.height(10.dp))
-                    Text("Cerydra", fontSize = 24.sp, fontWeight = FontWeight.Black, color = Color.White)
+                    Text("Mugen Watch", fontSize = 24.sp, fontWeight = FontWeight.Black, color = Color.White)
                     Text("v0.1.0", fontSize = 13.sp, color = colors.onSurfaceVariant)
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
-                        "An open source anime streaming app. Mugen Watch is the native Android companion client powered by the Cerydra API.",
+                        "A native Android anime streaming app.",
                         fontSize = 13.sp,
                         color = colors.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -681,21 +681,13 @@ fun AboutScreen(onBack: () -> Unit) {
             }
 
             item {
-                SettingsGroup(null) {
+                SettingsGroup("App") {
                     MenuRowItem(
-                        icon = Icons.Filled.Code,
-                        title = "GitHub",
-                        subtitle = "Source code and contributions",
-                        trailingIcon = Icons.Filled.OpenInNew,
-                        onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Wingky530/cerydra"))) }
-                    )
-                    MenuDivider()
-                    MenuRowItem(
-                        icon = Icons.Filled.Mail,
-                        title = "Contact",
-                        subtitle = "hi@cerydra.my.id",
-                        trailingIcon = Icons.Filled.OpenInNew,
-                        onClick = { context.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:hi@cerydra.my.id"))) }
+                        icon = Icons.Filled.Info,
+                        title = "Build",
+                        subtitle = "Mugen Watch Android",
+                        external = false,
+                        onClick = {}
                     )
                 }
             }
@@ -703,22 +695,22 @@ fun AboutScreen(onBack: () -> Unit) {
             item {
                 SettingsGroup("Legal") {
                     MenuRowItem(Icons.Filled.Shield, "Privacy Policy", null, onClick = {
-                        legalDialog = "Privacy Policy" to "Watch history and library are stored locally on your device unless you sign in with Discord to sync with Cerydra servers."
+                        legalDialog = "Privacy Policy" to "Watch history and library are stored locally on your device unless you sign in to sync."
                     })
                     MenuDivider()
                     MenuRowItem(Icons.Filled.Description, "Terms of Service", null, onClick = {
-                        legalDialog = "Terms of Service" to "This client is provided as-is for personal and educational use only."
+                        legalDialog = "Terms of Service" to "This app is provided as-is for personal use."
                     })
                     MenuDivider()
                     MenuRowItem(Icons.Filled.Gavel, "DMCA", null, onClick = {
-                        legalDialog = "DMCA" to "Cerydra and Mugen Watch do not host any copyrighted media files. All content is resolved from third-party sources. Contact hi@cerydra.my.id for takedown inquiries."
+                        legalDialog = "DMCA" to "Mugen Watch does not host any copyrighted media files. All content is resolved from third-party sources."
                     })
                 }
             }
 
             item {
                 Text(
-                    "Cerydra does not host any copyrighted content. All anime content is streamed from third-party sources. This application is for educational and personal use only.",
+                    "Mugen Watch does not host copyrighted content. All content is streamed from third-party sources.",
                     fontSize = 11.sp,
                     color = colors.onSurfaceVariant.copy(alpha = 0.6f),
                     lineHeight = 16.sp,

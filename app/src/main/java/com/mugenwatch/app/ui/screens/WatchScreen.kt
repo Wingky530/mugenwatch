@@ -443,7 +443,7 @@ fun WatchScreen(
             title = { Text("Video Error / Not Playing?", color = Color.White, fontWeight = FontWeight.Black, textAlign = TextAlign.Center) },
             text = {
                 Text(
-                    "If all servers are currently down or the video is unavailable, you can try using the alternative server (MegaPlay).",
+                    "If all servers are currently down or unavailable, try the alternative embed server.",
                     color = colors.onSurfaceVariant,
                     fontSize = 13.sp,
                     textAlign = TextAlign.Center

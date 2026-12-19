@@ -1139,15 +1139,15 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
                         embedUrl = embedUrl,
                         externalUrl = externalUrl,
                         episodeSynopsis = result.data.episodeSynopsis ?: result.data.synopsis ?: "",
-                        error = if (selected == null && anilistId == null) "No server available" else null,
-                        useMegaPlayFallback = selected == null && anilistId != null
+                        error = if (selected == null) "No playable server available" else null,
+                        useMegaPlayFallback = false
                     )
                 }
                 is ApiResult.Error -> {
                     _player.value = _player.value.copy(
                         loading = false,
                         error = result.message,
-                        useMegaPlayFallback = anilistId != null
+                        useMegaPlayFallback = false
                     )
                 }
             }
