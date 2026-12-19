@@ -1392,24 +1392,8 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
         val externalUrl: String? = null
     )
 
-    private fun megaplayUrl(anilistId: Int?, episode: String, mode: String): String? {
-        if (anilistId == null) return null
-        val m = when (mode.lowercase()) {
-            "dub" -> "dub"
-            "sub-id", "subid" -> "sub" // MegaPlay has no dedicated sub-id; fall back to sub
-            else -> "sub"
-        }
-        return "https://megaplay.buzz/stream/ani/$anilistId/$episode/$m"
-    }
-
     private fun resolveServerSelection(server: ServerDto?, anilistId: Int?, episode: String, mode: String): ResolvedServer {
         if (server == null) return ResolvedServer()
-        // MegaPlay: the app-side /api/anime/megaplay scraper is currently broken (MAL 404).
-        // Use MegaPlay's public embed URL directly in the WebView instead.
-        if (server.name.contains("megaplay", ignoreCase = true) && anilistId != null) {
-            val direct = megaplayUrl(anilistId, episode, mode)
-            if (!direct.isNullOrBlank()) return ResolvedServer(embedUrl = direct)
-        }
         val videoUrl = if (server.kind == "direct") server.deviceUrl ?: server.proxyUrl else null
         val embedUrl = if (server.kind == "iframe") server.embedUrl ?: server.proxyUrl else null
         val externalUrl = if (server.kind == "external") server.embedUrl else null
@@ -1417,12 +1401,15 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private fun pickServer(servers: List<ServerDto>): ServerDto? {
-        return servers.firstOrNull { it.kind == "direct" && !it.deviceUrl.isNullOrBlank() }
-            ?: servers.firstOrNull { it.kind == "direct" && !it.proxyUrl.isNullOrBlank() }
-            ?: servers.firstOrNull { it.kind == "iframe" && !it.embedUrl.isNullOrBlank() }
-            ?: servers.firstOrNull { !it.proxyUrl.isNullOrBlank() }
-            ?: servers.firstOrNull { !it.embedUrl.isNullOrBlank() }
-            ?: servers.firstOrNull()
+        val nonMega = servers.filterNot { it.name.contains("megaplay", ignoreCase = true) }
+        fun pick(list: List<ServerDto>): ServerDto? =
+            list.firstOrNull { it.kind == "direct" && !it.deviceUrl.isNullOrBlank() }
+                ?: list.firstOrNull { it.kind == "direct" && !it.proxyUrl.isNullOrBlank() }
+                ?: list.firstOrNull { it.kind == "iframe" && !it.embedUrl.isNullOrBlank() }
+                ?: list.firstOrNull { !it.proxyUrl.isNullOrBlank() }
+                ?: list.firstOrNull { !it.embedUrl.isNullOrBlank() }
+                ?: list.firstOrNull()
+        return pick(nonMega) ?: pick(servers)
     }
 
     private suspend fun fetchMediaList(query: String, variables: JsonObject): List<AnimeCardUi> {
