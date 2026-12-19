@@ -236,7 +236,7 @@ fun WatchScreen(
                 ) {
                     Icon(Icons.Filled.OpenInNew, null, tint = colors.primary, modifier = Modifier.size(38.dp))
                     Text(state.selectedServer?.name ?: "External Player", color = Color.White, fontWeight = FontWeight.Bold)
-                    Text("This player cannot be embedded. Open externally to watch.", color = colors.onSurfaceVariant, fontSize = 12.sp, textAlign = TextAlign.Center)
+                    Text("Source ini tidak bisa di-embed di dalam app (proteksi situs sumber). Buka di browser / app eksternal untuk menonton.", color = colors.onSurfaceVariant, fontSize = 12.sp, textAlign = TextAlign.Center)
                     Button(
                         onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(state.externalUrl))) },
                         shape = RoundedCornerShape(999.dp),
@@ -292,6 +292,7 @@ fun WatchScreen(
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(state.servers, key = { it.id }) { srv ->
                                 val active = srv.id == state.selectedServer?.id && !state.useMegaPlayFallback
+                                val isExt = srv.kind == "external"
                                 Row(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(8.dp))
@@ -303,6 +304,9 @@ fun WatchScreen(
                                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
                                     Text(srv.name, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (active) colors.primary else Color.White)
+                                    if (isExt) {
+                                        Icon(Icons.Filled.OpenInNew, null, tint = colors.onSurfaceVariant, modifier = Modifier.size(12.dp))
+                                    }
                                     srv.quality?.let { Text(it, fontSize = 10.sp, color = colors.onSurfaceVariant) }
                                 }
                             }

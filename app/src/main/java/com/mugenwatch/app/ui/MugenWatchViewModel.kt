@@ -1126,18 +1126,16 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
                 is ApiResult.Success -> {
                     val servers = result.data.servers
                     val selected = pickServer(servers)
-                    val videoUrl = if (selected?.kind == "direct") selected.deviceUrl ?: selected.proxyUrl else null
-                    val embedUrl = if (selected?.kind == "iframe") selected.embedUrl ?: selected.proxyUrl else null
-                    val externalUrl = if (selected?.kind == "external") selected.embedUrl else null
+                    val resolved = resolveServerSelection(selected, anilistId, episode, mode)
                     _player.value = _player.value.copy(
                         loading = false,
                         animeId = resolvedId,
                         servers = servers,
                         selectedServer = selected,
-                        videoUrl = videoUrl,
+                        videoUrl = resolved.videoUrl,
                         headers = selected?.headers ?: emptyMap(),
-                        embedUrl = embedUrl,
-                        externalUrl = externalUrl,
+                        embedUrl = resolved.embedUrl,
+                        externalUrl = resolved.externalUrl,
                         episodeSynopsis = result.data.episodeSynopsis ?: result.data.synopsis ?: "",
                         error = if (selected == null) "No playable server available" else null,
                         useMegaPlayFallback = false
@@ -1155,15 +1153,14 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun selectServer(server: ServerDto) {
-        val videoUrl = if (server.kind == "direct") server.deviceUrl ?: server.proxyUrl else null
-        val embedUrl = if (server.kind == "iframe") server.embedUrl ?: server.proxyUrl else null
-        val externalUrl = if (server.kind == "external") server.embedUrl else null
+        val p = _player.value
+        val resolved = resolveServerSelection(server, p.anilistId, p.episode, p.mode)
         _player.value = _player.value.copy(
             selectedServer = server,
-            videoUrl = videoUrl,
+            videoUrl = resolved.videoUrl,
             headers = server.headers,
-            embedUrl = embedUrl,
-            externalUrl = externalUrl,
+            embedUrl = resolved.embedUrl,
+            externalUrl = resolved.externalUrl,
             useMegaPlayFallback = false,
             error = null
         )
@@ -1389,6 +1386,36 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     // ─── Helpers ─────────────────────────────────────────────────────
+    private data class ResolvedServer(
+        val videoUrl: String? = null,
+        val embedUrl: String? = null,
+        val externalUrl: String? = null
+    )
+
+    private fun megaplayUrl(anilistId: Int?, episode: String, mode: String): String? {
+        if (anilistId == null) return null
+        val m = when (mode.lowercase()) {
+            "dub" -> "dub"
+            "sub-id", "subid" -> "sub" // MegaPlay has no dedicated sub-id; fall back to sub
+            else -> "sub"
+        }
+        return "https://megaplay.buzz/stream/ani/$anilistId/$episode/$m"
+    }
+
+    private fun resolveServerSelection(server: ServerDto?, anilistId: Int?, episode: String, mode: String): ResolvedServer {
+        if (server == null) return ResolvedServer()
+        // MegaPlay: the app-side /api/anime/megaplay scraper is currently broken (MAL 404).
+        // Use MegaPlay's public embed URL directly in the WebView instead.
+        if (server.name.contains("megaplay", ignoreCase = true) && anilistId != null) {
+            val direct = megaplayUrl(anilistId, episode, mode)
+            if (!direct.isNullOrBlank()) return ResolvedServer(embedUrl = direct)
+        }
+        val videoUrl = if (server.kind == "direct") server.deviceUrl ?: server.proxyUrl else null
+        val embedUrl = if (server.kind == "iframe") server.embedUrl ?: server.proxyUrl else null
+        val externalUrl = if (server.kind == "external") server.embedUrl else null
+        return ResolvedServer(videoUrl = videoUrl, embedUrl = embedUrl, externalUrl = externalUrl)
+    }
+
     private fun pickServer(servers: List<ServerDto>): ServerDto? {
         return servers.firstOrNull { it.kind == "direct" && !it.deviceUrl.isNullOrBlank() }
             ?: servers.firstOrNull { it.kind == "direct" && !it.proxyUrl.isNullOrBlank() }
