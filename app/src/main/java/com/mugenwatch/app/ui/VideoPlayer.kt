@@ -1098,6 +1098,7 @@ fun Md3VideoPlayer(
 fun IframeWebViewPlayer(
     url: String,
     isFullscreen: Boolean,
+    onError: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val boxModifier = if (isFullscreen) {
@@ -1105,6 +1106,7 @@ fun IframeWebViewPlayer(
     } else {
         modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black)
     }
+    var failed by remember(url) { mutableStateOf(false) }
 
     AndroidView(
         factory = { ctx ->
@@ -1114,14 +1116,31 @@ fun IframeWebViewPlayer(
                 settings.mediaPlaybackRequiresUserGesture = false
                 settings.useWideViewPort = true
                 settings.loadWithOverviewMode = true
+                settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                 webChromeClient = WebChromeClient()
-                webViewClient = WebViewClient()
+                webViewClient = object : WebViewClient() {
+                    override fun onReceivedError(view: WebView?, request: android.webkit.WebResourceRequest?, error: android.webkit.WebResourceError?) {
+                        if (request?.isForMainFrame == true && !failed) {
+                            failed = true
+                            onError?.invoke()
+                        }
+                    }
+                    override fun onReceivedHttpError(view: WebView?, request: android.webkit.WebResourceRequest?, errorResponse: android.webkit.WebResourceResponse?) {
+                        if (request?.isForMainFrame == true && (errorResponse?.statusCode ?: 0) >= 400 && !failed) {
+                            failed = true
+                            onError?.invoke()
+                        }
+                    }
+                }
                 setBackgroundColor(android.graphics.Color.BLACK)
                 loadUrl(url)
             }
         },
         update = { wv ->
-            if (wv.url != url) wv.loadUrl(url)
+            if (wv.url != url) {
+                failed = false
+                wv.loadUrl(url)
+            }
         },
         modifier = boxModifier
     )

@@ -1519,12 +1519,21 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
         val subtitles: List<SubtitleTrackDto> = emptyList()
     )
 
+    private fun cleanUrl(url: String?): String? {
+        val v = url?.trim()?.replace("\t", "")?.replace("\r", "")?.replace("\n", "")?.trim()
+        return v?.takeIf { it.isNotBlank() }
+    }
+
     private fun resolveServerSelection(server: ServerDto?, anilistId: Int?, episode: String, mode: String): ResolvedServer {
         if (server == null) return ResolvedServer()
-        val videoUrl = if (server.kind == "direct") server.deviceUrl ?: server.proxyUrl else null
-        val embedUrl = if (server.kind == "iframe") server.embedUrl ?: server.proxyUrl else null
-        val externalUrl = if (server.kind == "external") server.embedUrl else null
-        return ResolvedServer(videoUrl = videoUrl, embedUrl = embedUrl, externalUrl = externalUrl, subtitles = server.subtitles)
+        val videoUrl = cleanUrl(if (server.kind == "direct") server.deviceUrl ?: server.proxyUrl else null)
+        val embedUrl = cleanUrl(if (server.kind == "iframe") server.embedUrl ?: server.proxyUrl else null)
+        val externalUrl = cleanUrl(if (server.kind == "external") server.embedUrl else null)
+        val cleanSubs = server.subtitles.mapNotNull { s ->
+            val u = cleanUrl(s.url) ?: return@mapNotNull null
+            s.copy(url = u)
+        }
+        return ResolvedServer(videoUrl = videoUrl, embedUrl = embedUrl, externalUrl = externalUrl, subtitles = cleanSubs)
     }
 
     private fun isIdProvider(server: ServerDto): Boolean {
@@ -1534,8 +1543,18 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
             id.contains("samehadaku") || id.contains("otakudesu")
     }
 
+    private fun isEnMegaPlayForSubId(server: ServerDto): Boolean {
+        val all = listOfNotNull(server.embedUrl, server.proxyUrl, server.deviceUrl, server.id, server.name).joinToString(" ").lowercase()
+        val hasEnModePath = Regex("/(sub|dub)(\\b|/|\\?)").containsMatchIn(all)
+        return all.contains("megaplay") && hasEnModePath && !all.contains("sub-id")
+    }
+
     private fun serversForMode(servers: List<ServerDto>, mode: String): List<ServerDto> {
-        return if (mode == "sub-id") servers else servers.filterNot { isIdProvider(it) }
+        return if (mode == "sub-id") {
+            servers.filterNot { isEnMegaPlayForSubId(it) }
+        } else {
+            servers.filterNot { isIdProvider(it) || it.name.contains("samehadaku", true) || it.name.contains("otakudesu", true) }
+        }
     }
 
     private fun pickServer(servers: List<ServerDto>, mode: String = "sub"): ServerDto? {

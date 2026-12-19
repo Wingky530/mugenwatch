@@ -173,7 +173,8 @@ fun WatchScreen(
                 )
                 megaPlayUrl != null || state.embedUrl != null -> IframeWebViewPlayer(
                     url = megaPlayUrl ?: state.embedUrl!!,
-                    isFullscreen = true
+                    isFullscreen = true,
+                    onError = { if (megaPlayUrl == null) vm.tryNextServerOrFallback() }
                 )
             }
             if (showSubtitleDialog) {
@@ -272,10 +273,13 @@ fun WatchScreen(
                     onError = { vm.tryNextServerOrFallback() },
                     onProgress = { cur, dur -> vm.saveProgress(title, poster, anilistId, state.animeId.ifBlank { animeId.orEmpty() }, episode, cur, dur) }
                 )
-                megaPlayUrl != null || state.embedUrl != null -> IframeWebViewPlayer(
-                    url = megaPlayUrl ?: state.embedUrl!!,
-                    isFullscreen = false
-                )
+                megaPlayUrl != null || state.embedUrl != null -> {
+                    IframeWebViewPlayer(
+                        url = megaPlayUrl ?: state.embedUrl!!,
+                        isFullscreen = false,
+                        onError = { if (megaPlayUrl == null) vm.tryNextServerOrFallback() }
+                    )
+                }
                 state.externalUrl != null -> Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -362,12 +366,24 @@ fun WatchScreen(
                     }
                     if (state.mode == "sub-id") {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Quality", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colors.onSurfaceVariant)
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                QualityChip("Auto", selectedIdRes == null) { vm.selectAutoServer() }
-                                idResolutions.forEach { h ->
-                                    QualityChip("${h}p", selectedIdRes == h) { vm.selectServerByResolution(h) }
+                            if (idResolutions.isNotEmpty()) {
+                                Text("Quality", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colors.onSurfaceVariant)
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    QualityChip("Auto", selectedIdRes == null) { vm.selectAutoServer() }
+                                    idResolutions.forEach { h ->
+                                        QualityChip("${h}p", selectedIdRes == h) { vm.selectServerByResolution(h) }
+                                    }
                                 }
+                            } else if (state.servers.size > 1) {
+                                Text("Source", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colors.onSurfaceVariant)
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    state.servers.forEach { srv ->
+                                        val selected = srv.id == state.selectedServer?.id
+                                        QualityChip(srv.name, selected) { vm.selectServer(srv) }
+                                    }
+                                }
+                            } else {
+                                Text("Quality: Auto", fontSize = 12.sp, color = colors.onSurfaceVariant)
                             }
                         }
                     } else {
