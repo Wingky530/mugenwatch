@@ -686,7 +686,6 @@ fun AboutScreen(onBack: () -> Unit) {
                         icon = Icons.Filled.Info,
                         title = "Build",
                         subtitle = "Mugen Watch Android",
-                        external = false,
                         onClick = {}
                     )
                 }
