@@ -635,9 +635,13 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
             viewModelScope.launch { store.setDiscordRpcEnabled(false) }
         }
         _rpcStatus.value = if (clean != null) "Token tersimpan" else null
-        viewModelScope.launch { store.setDiscordToken(clean) }
-    }
-
+        viewModelScope.launch {
+            store.setDiscordToken(clean)
+            // Auto‑enable RPC when a valid token is saved
+            if (clean != null && !_discordRpcEnabled.value) {
+                store.setDiscordRpcEnabled(true)
+            }
+        }
     fun setDiscordRpcEnabled(enabled: Boolean) {
         _discordRpcEnabled.value = enabled
         if (!enabled) {

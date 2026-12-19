@@ -108,6 +108,8 @@ fun DiscordLoginScreen(
                                     vm.api.cookieJar.syncFromWebView(ApiConfig.BASE_URL, cm.getCookie(ApiConfig.BASE_URL))
                                     vm.refreshUser()
                                     status.value = "Login berhasil"
+                                    // clear status before leaving to avoid lingering overlay
+                                    status.value = ""
                                     onDone()
                                 }
                             }
