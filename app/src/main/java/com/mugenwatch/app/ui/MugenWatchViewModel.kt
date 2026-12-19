@@ -21,12 +21,16 @@ import com.mugenwatch.app.data.model.ServerDto
 import com.mugenwatch.app.data.model.SubtitleTrackDto
 import com.mugenwatch.app.data.model.UserDto
 import com.mugenwatch.app.data.model.WatchHistoryEntryDto
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -1138,12 +1142,13 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
                     val servers = serversForMode(allServers, mode)
                     val selected = pickServer(allServers, mode)
                     val resolved = resolveServerSelection(selected, anilistId, episode, mode)
+                    val video = resolveMediafireOnDevice(resolved.videoUrl)
                     _player.value = _player.value.copy(
                         loading = false,
                         animeId = resolvedId,
                         servers = servers,
                         selectedServer = selected,
-                        videoUrl = resolved.videoUrl,
+                        videoUrl = video,
                         headers = selected?.headers ?: emptyMap(),
                         embedUrl = resolved.embedUrl,
                         externalUrl = resolved.externalUrl,
@@ -1164,19 +1169,52 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    private val mediafireClient = OkHttpClient.Builder()
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .build()
+
+    /** MediaFire bind token download ke IP yang membuka halaman file. Resolve ulang di device
+     * supaya IP device = IP yang ambil token (server-side resolve selalu kena download_repair). */
+    private suspend fun resolveMediafireOnDevice(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        if (!url.contains("mediafire.com", ignoreCase = true)) return url
+        val fileKey = Regex("""/([a-z0-9]{10,20})/[^/]*\.mp4""", RegexOption.IGNORE_CASE)
+            .find(url)?.groupValues?.getOrNull(1)
+            ?: Regex("""/file/([a-z0-9]+)/""", RegexOption.IGNORE_CASE).find(url)?.groupValues?.getOrNull(1)
+            ?: return url
+        return withContext(Dispatchers.IO) {
+            try {
+                val pageUrl = "https://www.mediafire.com/file/$fileKey/file"
+                val req = Request.Builder().url(pageUrl).header("User-Agent", "Mozilla/5.0").build()
+                mediafireClient.newCall(req).execute().use { resp ->
+                    val html = resp.body?.string().orEmpty()
+                    val direct = Regex("""https://download\d+\.mediafire\.com/[^"'\s<>]+""")
+                        .find(html)?.value?.replace("&amp;", "&")
+                    direct ?: url
+                }
+            } catch (_: Exception) {
+                url
+            }
+        }
+    }
+
     fun selectServer(server: ServerDto) {
-        val p = _player.value
-        val resolved = resolveServerSelection(server, p.anilistId, p.episode, p.mode)
-        val next = p.copy(
-            selectedServer = server,
-            videoUrl = resolved.videoUrl,
-            headers = server.headers,
-            embedUrl = resolved.embedUrl,
-            externalUrl = resolved.externalUrl,
-            useMegaPlayFallback = false,
-            error = null
-        )
-        _player.value = applySubtitleState(next, resolved.subtitles)
+        viewModelScope.launch {
+            val p = _player.value
+            val resolved = resolveServerSelection(server, p.anilistId, p.episode, p.mode)
+            val video = resolveMediafireOnDevice(resolved.videoUrl)
+            val next = p.copy(
+                selectedServer = server,
+                videoUrl = video,
+                headers = server.headers,
+                embedUrl = resolved.embedUrl,
+                externalUrl = resolved.externalUrl,
+                useMegaPlayFallback = false,
+                error = null
+            )
+            _player.value = applySubtitleState(next, resolved.subtitles)
+        }
     }
 
     fun switchPlayerMode(mode: String) {
