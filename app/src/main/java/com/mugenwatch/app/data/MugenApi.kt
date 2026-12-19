@@ -53,7 +53,10 @@ class MugenApi(context: Context) {
 
     private val client = OkHttpClient.Builder()
         .cookieJar(cookieJar)
-        .callTimeout(60, TimeUnit.SECONDS)
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .callTimeout(120, TimeUnit.SECONDS)
         .addInterceptor { chain ->
             val request = chain.request().newBuilder()
                 .header("User-Agent", ApiConfig.USER_AGENT)

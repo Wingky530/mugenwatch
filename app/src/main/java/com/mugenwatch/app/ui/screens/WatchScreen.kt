@@ -138,6 +138,8 @@ fun WatchScreen(
                     autoNext = autoNext,
                     isFullscreen = true,
                     initialPositionMs = initialPosMs,
+                    subtitleUrl = state.subtitleUrl,
+                    subtitleLabel = state.subtitles.firstOrNull { it.url == state.subtitleUrl }?.label ?: "Subtitle",
                     onToggleFullscreen = { isFullscreen = false },
                     onToggleAutoNext = { vm.setAutoNext(!autoNext) },
                     onSelectServer = { vm.selectServer(it) },
@@ -216,6 +218,8 @@ fun WatchScreen(
                     autoNext = autoNext,
                     isFullscreen = false,
                     initialPositionMs = initialPosMs,
+                    subtitleUrl = state.subtitleUrl,
+                    subtitleLabel = state.subtitles.firstOrNull { it.url == state.subtitleUrl }?.label ?: "Subtitle",
                     onToggleFullscreen = { isFullscreen = true },
                     onToggleAutoNext = { vm.setAutoNext(!autoNext) },
                     onSelectServer = { vm.selectServer(it) },
@@ -286,32 +290,6 @@ fun WatchScreen(
                         ModeButton("Dub (EN)", Icons.Filled.Mic, state.mode == "dub", Modifier.weight(1f)) { vm.switchPlayerMode("dub") }
                     }
                     ModeButton("Sub (ID)", Icons.Filled.ClosedCaption, state.mode == "sub-id", Modifier.fillMaxWidth()) { vm.switchPlayerMode("sub-id") }
-
-                    // Server chips when multiple servers exist
-                    if (state.servers.isNotEmpty()) {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(state.servers, key = { it.id }) { srv ->
-                                val active = srv.id == state.selectedServer?.id && !state.useMegaPlayFallback
-                                val isExt = srv.kind == "external"
-                                Row(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(if (active) colors.primary.copy(alpha = 0.18f) else colors.surfaceContainer)
-                                        .border(1.dp, if (active) colors.primary else Color.Transparent, RoundedCornerShape(8.dp))
-                                        .clickable { vm.selectServer(srv) }
-                                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Text(srv.name, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (active) colors.primary else Color.White)
-                                    if (isExt) {
-                                        Icon(Icons.Filled.OpenInNew, null, tint = colors.onSurfaceVariant, modifier = Modifier.size(12.dp))
-                                    }
-                                    srv.quality?.let { Text(it, fontSize = 10.sp, color = colors.onSurfaceVariant) }
-                                }
-                            }
-                        }
-                    }
                 }
             }
 

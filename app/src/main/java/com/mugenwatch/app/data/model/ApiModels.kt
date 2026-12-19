@@ -61,6 +61,13 @@ data class ServersResponse(
 )
 
 @Serializable
+data class SubtitleTrackDto(
+    val url: String,
+    val lang: String? = null,
+    val label: String? = null
+)
+
+@Serializable
 data class ServerDto(
     val id: String,
     val name: String,
@@ -72,7 +79,8 @@ data class ServerDto(
     val embedUrl: String? = null,
     val needsBrowser: Boolean = false,
     val headers: Map<String, String> = emptyMap(),
-    val probe: ProbeDto? = null
+    val probe: ProbeDto? = null,
+    val subtitles: List<SubtitleTrackDto> = emptyList()
 )
 
 @Serializable

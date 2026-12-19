@@ -190,7 +190,9 @@ data class PlayerUiState(
     val media: AnimeCardUi? = null,
     val recommendations: List<AnimeCardUi> = emptyList(),
     val comments: List<CommentDto> = emptyList(),
-    val commentsLoading: Boolean = false
+    val commentsLoading: Boolean = false,
+    val subtitles: List<SubtitleTrackDto> = emptyList(),
+    val subtitleUrl: String? = null
 )
 
 data class ScheduleUiState(
@@ -1122,7 +1124,7 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
                 return@launch
             }
 
-            when (val result = api.servers(id = resolvedId, episode = episode, mode = mode, anilistId = anilistId?.toString(), nocache = false, probe = true)) {
+            when (val result = api.servers(id = resolvedId, episode = episode, mode = mode, anilistId = anilistId?.toString(), nocache = false, probe = false)) {
                 is ApiResult.Success -> {
                     val servers = result.data.servers
                     val selected = pickServer(servers)
@@ -1138,7 +1140,9 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
                         externalUrl = resolved.externalUrl,
                         episodeSynopsis = result.data.episodeSynopsis ?: result.data.synopsis ?: "",
                         error = if (selected == null) "No playable server available" else null,
-                        useMegaPlayFallback = false
+                        useMegaPlayFallback = false,
+                        subtitles = resolved.subtitles,
+                        subtitleUrl = resolved.subtitles.firstOrNull()?.url
                     )
                 }
                 is ApiResult.Error -> {
@@ -1162,7 +1166,9 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
             embedUrl = resolved.embedUrl,
             externalUrl = resolved.externalUrl,
             useMegaPlayFallback = false,
-            error = null
+            error = null,
+            subtitles = resolved.subtitles,
+            subtitleUrl = resolved.subtitles.firstOrNull()?.url
         )
     }
 
@@ -1170,6 +1176,10 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
         val p = _player.value
         if (p.mode == mode) return
         loadPlayer(p.title, p.poster, p.anilistId, p.animeId.ifBlank { null }, p.episode, mode)
+    }
+
+    fun setSubtitleUrl(url: String?) {
+        _player.value = _player.value.copy(subtitleUrl = url?.trim()?.takeIf { it.isNotBlank() })
     }
 
     fun enableMegaPlayFallback() {
@@ -1389,7 +1399,8 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
     private data class ResolvedServer(
         val videoUrl: String? = null,
         val embedUrl: String? = null,
-        val externalUrl: String? = null
+        val externalUrl: String? = null,
+        val subtitles: List<SubtitleTrackDto> = emptyList()
     )
 
     private fun resolveServerSelection(server: ServerDto?, anilistId: Int?, episode: String, mode: String): ResolvedServer {
@@ -1397,7 +1408,7 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
         val videoUrl = if (server.kind == "direct") server.deviceUrl ?: server.proxyUrl else null
         val embedUrl = if (server.kind == "iframe") server.embedUrl ?: server.proxyUrl else null
         val externalUrl = if (server.kind == "external") server.embedUrl else null
-        return ResolvedServer(videoUrl = videoUrl, embedUrl = embedUrl, externalUrl = externalUrl)
+        return ResolvedServer(videoUrl = videoUrl, embedUrl = embedUrl, externalUrl = externalUrl, subtitles = server.subtitles)
     }
 
     private fun pickServer(servers: List<ServerDto>): ServerDto? {

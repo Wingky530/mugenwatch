@@ -86,7 +86,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -257,6 +259,8 @@ fun Md3VideoPlayer(
     autoNext: Boolean,
     isFullscreen: Boolean,
     initialPositionMs: Long = 0L,
+    subtitleUrl: String? = null,
+    subtitleLabel: String = "Subtitle",
     onToggleFullscreen: () -> Unit,
     onToggleAutoNext: () -> Unit,
     onSelectServer: (ServerDto) -> Unit,
@@ -286,13 +290,31 @@ fun Md3VideoPlayer(
     var toastText by remember { mutableStateOf<String?>(null) }
     var interactionTick by remember { mutableLongStateOf(0L) }
 
-    val exoPlayer = remember(url, headers) {
+    val exoPlayer = remember(url, headers, subtitleUrl) {
         val dataSourceFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
             .setUserAgent("MugenWatch/1.0")
             .setDefaultRequestProperties(headers)
 
-        val mediaItem = MediaItem.fromUri(Uri.parse(url))
+        val mediaItemBuilder = MediaItem.Builder().setUri(Uri.parse(url))
+        if (!subtitleUrl.isNullOrBlank()) {
+            val subType = when {
+                subtitleUrl.contains(".vtt", ignoreCase = true) -> MimeTypes.TEXT_VTT
+                subtitleUrl.contains(".srt", ignoreCase = true) -> MimeTypes.APPLICATION_SUBRIP
+                else -> MimeTypes.TEXT_VTT
+            }
+            mediaItemBuilder.setSubtitleConfigurations(
+                listOf(
+                    MediaItem.SubtitleConfiguration.Builder(Uri.parse(subtitleUrl))
+                        .setMimeType(subType)
+                        .setLanguage("en")
+                        .setLabel(subtitleLabel)
+                        .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                        .build()
+                )
+            )
+        }
+        val mediaItem = mediaItemBuilder.build()
         val mediaSource = if (url.contains(".m3u8", ignoreCase = true)) {
             HlsMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem)
         } else {
