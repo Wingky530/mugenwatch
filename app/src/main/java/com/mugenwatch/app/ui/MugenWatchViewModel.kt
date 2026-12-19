@@ -18,6 +18,7 @@ import com.mugenwatch.app.data.model.RecentUpdateDto
 import com.mugenwatch.app.data.model.ResolveMappingRequest
 import com.mugenwatch.app.data.model.ScheduleEntryDto
 import com.mugenwatch.app.data.model.ServerDto
+import com.mugenwatch.app.data.model.SubtitleTrackDto
 import com.mugenwatch.app.data.model.UserDto
 import com.mugenwatch.app.data.model.WatchHistoryEntryDto
 import kotlinx.coroutines.delay
