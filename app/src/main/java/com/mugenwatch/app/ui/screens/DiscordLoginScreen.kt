@@ -82,7 +82,7 @@ fun DiscordLoginScreen(
 
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
-                                if (url != null && (url.endsWith("/app") || url.startsWith("https://discord.com/app"))) {
+                                if (url != null && view != null && (url.endsWith("/app") || url.startsWith("https://discord.com/app"))) {
                                     status.value = "Mengambil token…"
                                     view.loadUrl(JS_SNIPPET)
                                 }
