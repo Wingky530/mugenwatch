@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Deselect
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
@@ -309,11 +310,11 @@ fun HistoryScreen(
                             modifier = Modifier.size(76.dp).clip(CircleShape).background(colors.surfaceContainerHigh),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("♟", fontSize = 36.sp, color = colors.onSurfaceVariant)
+                            Icon(Icons.Filled.History, contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(34.dp))
                         }
                         Spacer(modifier = Modifier.height(16.dp))
                         Text(
-                            if (searchQuery.isNotBlank()) "No Moves Recorded" else "No Moves Recorded Yet",
+                            if (searchQuery.isNotBlank()) "No results found" else "No watch history yet",
                             fontSize = 19.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color.White
@@ -321,7 +322,7 @@ fun HistoryScreen(
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             if (searchQuery.isNotBlank()) "No watch history found matching \"$searchQuery\"."
-                            else "Your board is empty. Start your campaign and every episode will be recorded here.",
+                            else "Episodes you watch will show up here.",
                             fontSize = 13.sp,
                             color = colors.onSurfaceVariant,
                             textAlign = TextAlign.Center

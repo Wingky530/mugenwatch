@@ -297,6 +297,38 @@ fun Md3VideoPlayer(
     var toastText by remember { mutableStateOf<String?>(null) }
     var interactionTick by remember { mutableLongStateOf(0L) }
 
+    fun guessSubtitleMime(subUrl: String, subLabel: String): String {
+        val lower = (subUrl + " " + subLabel).lowercase()
+        return when {
+            lower.contains(".srt") -> MimeTypes.APPLICATION_SUBRIP
+            lower.contains(".ass") || lower.contains(".ssa") -> MimeTypes.TEXT_SSA
+            lower.contains(".ttml") || lower.contains(".xml") -> MimeTypes.APPLICATION_TTML
+            else -> MimeTypes.TEXT_VTT
+        }
+    }
+
+    fun guessSubtitleLang(label: String): String {
+        val l = label.lowercase()
+        return when {
+            l.contains("indones") || l == "id" || l.contains("(id)") -> "id"
+            l.contains("english") || l == "en" || l.contains("eng") -> "en"
+            l.contains("arab") -> "ar"
+            l.contains("japan") -> "ja"
+            l.contains("french") || l.contains("fre") -> "fr"
+            l.contains("german") || l.contains("ger") -> "de"
+            l.contains("italian") || l.contains("ita") -> "it"
+            l.contains("korean") || l.contains("kor") -> "ko"
+            l.contains("chinese") || l.contains("chi") || l.contains("zho") -> "zh"
+            l.contains("spanish") || l.contains("spa") -> "es"
+            l.contains("portuguese") || l.contains("por") -> "pt"
+            l.contains("russian") || l.contains("rus") -> "ru"
+            l.contains("thai") -> "th"
+            l.contains("vietnam") -> "vi"
+            l.contains("malay") || l.contains("may") || l.contains("msa") -> "ms"
+            else -> "und"
+        }
+    }
+
     val exoPlayer = remember(url, headers) {
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
@@ -307,18 +339,12 @@ fun Md3VideoPlayer(
         fun buildMediaSource(subUrl: String?, subLabel: String): androidx.media3.exoplayer.source.MediaSource {
             val mediaItemBuilder = MediaItem.Builder().setUri(Uri.parse(url))
             if (!subUrl.isNullOrBlank()) {
-                val lower = (subUrl + " " + subLabel).lowercase()
-                val subType = when {
-                    lower.contains(".srt") -> MimeTypes.APPLICATION_SUBRIP
-                    lower.contains(".ass") || lower.contains(".ssa") -> MimeTypes.TEXT_SSA
-                    lower.contains(".ttml") || lower.contains(".xml") -> MimeTypes.APPLICATION_TTML
-                    else -> MimeTypes.TEXT_VTT
-                }
+                val subLang = guessSubtitleLang(subLabel)
                 mediaItemBuilder.setSubtitleConfigurations(
                     listOf(
                         MediaItem.SubtitleConfiguration.Builder(Uri.parse(subUrl))
-                            .setMimeType(subType)
-                            .setLanguage("en")
+                            .setMimeType(guessSubtitleMime(subUrl, subLabel))
+                            .setLanguage(subLang)
                             .setLabel(subLabel)
                             .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
                             .build()
@@ -334,8 +360,9 @@ fun Md3VideoPlayer(
         }
 
         ExoPlayer.Builder(context).build().apply {
+            val initialLang = guessSubtitleLang(subtitleLabel)
             trackSelectionParameters = trackSelectionParameters.buildUpon()
-                .setPreferredTextLanguage("en")
+                .setPreferredTextLanguage(if (subtitleUrl.isNullOrBlank()) null else initialLang)
                 .setSelectUndeterminedTextLanguage(true)
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, subtitleUrl.isNullOrBlank())
                 .build()
@@ -360,18 +387,12 @@ fun Md3VideoPlayer(
         val dataSourceFactory = androidx.media3.datasource.DefaultDataSource.Factory(context, httpFactory)
         val mediaItemBuilder = MediaItem.Builder().setUri(Uri.parse(url))
         if (!subtitleUrl.isNullOrBlank()) {
-            val lower = (subtitleUrl + " " + subtitleLabel).lowercase()
-            val subType = when {
-                lower.contains(".srt") -> MimeTypes.APPLICATION_SUBRIP
-                lower.contains(".ass") || lower.contains(".ssa") -> MimeTypes.TEXT_SSA
-                lower.contains(".ttml") || lower.contains(".xml") -> MimeTypes.APPLICATION_TTML
-                else -> MimeTypes.TEXT_VTT
-            }
+            val subLang = guessSubtitleLang(subtitleLabel)
             mediaItemBuilder.setSubtitleConfigurations(
                 listOf(
                     MediaItem.SubtitleConfiguration.Builder(Uri.parse(subtitleUrl))
-                        .setMimeType(subType)
-                        .setLanguage("en")
+                        .setMimeType(guessSubtitleMime(subtitleUrl, subtitleLabel))
+                        .setLanguage(subLang)
                         .setLabel(subtitleLabel)
                         .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
                         .build()
@@ -385,7 +406,7 @@ fun Md3VideoPlayer(
             ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem)
         }
         exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
-            .setPreferredTextLanguage("en")
+            .setPreferredTextLanguage(if (subtitleUrl.isNullOrBlank()) null else guessSubtitleLang(subtitleLabel))
             .setSelectUndeterminedTextLanguage(true)
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, subtitleUrl.isNullOrBlank())
             .build()

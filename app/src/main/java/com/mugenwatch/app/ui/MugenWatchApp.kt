@@ -50,6 +50,16 @@ fun MugenWatchApp(vm: MugenWatchViewModel) {
     val currentRoute = backStack?.destination?.route ?: "home"
 
     fun navigateToTab(route: String) {
+        if (route == "home") {
+            val popped = navController.popBackStack("home", inclusive = false)
+            if (!popped) {
+                navController.navigate("home") {
+                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                    launchSingleTop = true
+                }
+            }
+            return
+        }
         if (currentRoute == route) return
         navController.navigate(route) {
             popUpTo(navController.graph.findStartDestination().id) {

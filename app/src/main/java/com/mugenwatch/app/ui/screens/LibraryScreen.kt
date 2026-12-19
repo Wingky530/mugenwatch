@@ -347,11 +347,11 @@ fun LibraryScreen(
                                 .background(colors.surfaceContainerHigh),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("♛", fontSize = 36.sp, color = colors.onSurfaceVariant)
+                            Icon(Icons.Filled.Folder, contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(34.dp))
                         }
                         Spacer(modifier = Modifier.height(16.dp))
                         Text(
-                            if (searchQuery.isNotBlank()) "No Pieces Found" else "No Pieces in Your Collection",
+                            if (searchQuery.isNotBlank()) "No results found" else "No anime in your library",
                             fontSize = 19.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
@@ -360,7 +360,7 @@ fun LibraryScreen(
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             if (searchQuery.isNotBlank()) "No anime found matching \"$searchQuery\"."
-                            else "Build your arsenal. Save anime to your library and command them like a queen commands her board.",
+                            else "Anime you save will appear here.",
                             fontSize = 13.sp,
                             color = colors.onSurfaceVariant,
                             textAlign = TextAlign.Center
@@ -524,9 +524,8 @@ fun LibraryScreen(
                 OutlinedButton(
                     onClick = {
                         val selected = entries.filter { it.animeId in selectedIds }
-                        val text = "Anime Recommendations from Cerydra:\n" +
-                            selected.mapIndexed { i, e -> "${i + 1}. ${e.animeName}" }.joinToString("\n") +
-                            "\n\nWatch on Cerydra!"
+                        val text = "Anime recommendations:\n" +
+                            selected.mapIndexed { i, e -> "${i + 1}. ${e.animeName}" }.joinToString("\n")
                         val intent = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
                             putExtra(Intent.EXTRA_TEXT, text)

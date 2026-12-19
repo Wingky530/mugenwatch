@@ -239,7 +239,7 @@ fun WatchScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     CircularProgressIndicator(color = colors.primary, trackColor = colors.surfaceContainer, strokeWidth = 3.dp)
-                    Text("LOADING STREAM", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = colors.onSurfaceVariant, letterSpacing = 1.sp)
+                    Text("Loading...", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colors.onSurfaceVariant)
                 }
                 state.videoUrl != null -> Md3VideoPlayer(
                     url = state.videoUrl!!,
