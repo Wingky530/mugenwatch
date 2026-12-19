@@ -55,29 +55,34 @@ class DiscordRpc(
         }
     }
 
-    suspend fun newActivity(activity: Activity?) {
+    suspend fun newActivity(activity: Activity?): Boolean {
         if (activity == null) {
             clearSession()
-            return
+            return true
         }
-        val auth = tokenManager.getToken() ?: return
+        val auth = tokenManager.getToken() ?: return false
         val session = Session(activities = listOf(activity), token = activityToken)
         val req = Request.Builder()
             .url("https://discord.com/api/v10/users/@me/headless-sessions")
             .header("Authorization", "Bearer $auth")
             .post(Json.encodeToString(Session.serializer(), session).toRequestBody("application/json".toMediaType()))
             .build()
-        try {
+        return try {
             val res = client.newCall(req).execute()
             val body = res.body?.string().orEmpty()
             if (res.isSuccessful) {
                 val json = Json.decodeFromString<JsonObject>(body)
                 activityToken = json["token"]?.jsonPrimitive?.content
+                true
             } else if (res.code == 401) {
                 tokenManager.clear()
                 onUnauthorized?.invoke()
+                false
+            } else {
+                false
             }
         } catch (_: Exception) {
+            false
         }
     }
 
