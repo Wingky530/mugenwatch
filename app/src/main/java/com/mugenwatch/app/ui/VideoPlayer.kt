@@ -599,9 +599,10 @@ fun Md3VideoPlayer(
 
     // Quality selection (HLS/video tracks)
     LaunchedEffect(selectedQuality) {
+        val targetQuality = selectedQuality
         val b = exoPlayer.trackSelectionParameters.buildUpon().clearVideoSizeConstraints()
-        if (selectedQuality != null) {
-            b.setMaxVideoSize(Int.MAX_VALUE, selectedQuality)
+        if (targetQuality != null) {
+            b.setMaxVideoSize(Int.MAX_VALUE, targetQuality)
         }
         exoPlayer.trackSelectionParameters = b.build()
     }
