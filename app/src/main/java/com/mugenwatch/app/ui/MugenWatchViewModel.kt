@@ -1287,38 +1287,6 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun selectServerByResolution(height: Int) {
-        val p = _player.value
-        val candidates = serversForMode(p.servers, p.mode)
-        val match = candidates.firstOrNull { parseServerQuality(it) == height && (!it.deviceUrl.isNullOrBlank() || !it.embedUrl.isNullOrBlank() || !it.proxyUrl.isNullOrBlank()) }
-            ?: candidates.firstOrNull { parseServerQuality(it) == height }
-        if (match != null) selectServer(match)
-    }
-
-    fun selectAutoServer() {
-        val p = _player.value
-        val best = pickServer(p.servers, p.mode)
-        if (best != null) selectServer(best)
-    }
-
-    fun availableServerResolutions(): List<Int> {
-        val p = _player.value
-        return serversForMode(p.servers, p.mode).mapNotNull { parseServerQuality(it) }.distinct().sortedDescending()
-    }
-
-    private fun parseServerQuality(server: ServerDto): Int? {
-        val text = listOfNotNull(server.quality, server.name, server.id).joinToString(" ")
-        val m = Regex("""(\d{3,4})p""", RegexOption.IGNORE_CASE).find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
-        if (m != null) return m
-        return when {
-            text.contains("1080", true) -> 1080
-            text.contains("720", true) -> 720
-            text.contains("480", true) -> 480
-            text.contains("360", true) -> 360
-            else -> null
-        }
-    }
-
     // ─── History ─────────────────────────────────────────────────────
     fun saveProgress(
         animeName: String,

@@ -337,58 +337,6 @@ fun WatchScreen(
                         ModeButton("Dub (EN)", Icons.Filled.Mic, state.mode == "dub", Modifier.weight(1f)) { vm.switchPlayerMode("dub") }
                     }
                     ModeButton("Sub (ID)", Icons.Filled.ClosedCaption, state.mode == "sub-id", Modifier.fillMaxWidth()) { vm.switchPlayerMode("sub-id") }
-
-                    val idResolutions = remember(state.servers, state.mode) {
-                        if (state.mode != "sub-id") emptyList()
-                        else state.servers.mapNotNull { s ->
-                            val text = listOfNotNull(s.quality, s.name, s.id).joinToString(" ")
-                            Regex("""(\d{3,4})p""", RegexOption.IGNORE_CASE).find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
-                                ?: when {
-                                    text.contains("1080", true) -> 1080
-                                    text.contains("720", true) -> 720
-                                    text.contains("480", true) -> 480
-                                    text.contains("360", true) -> 360
-                                    else -> null
-                                }
-                        }.distinct().sortedDescending()
-                    }
-                    val selectedIdRes = remember(state.selectedServer) {
-                        val s = state.selectedServer ?: return@remember null
-                        val text = listOfNotNull(s.quality, s.name, s.id).joinToString(" ")
-                        Regex("""(\d{3,4})p""", RegexOption.IGNORE_CASE).find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
-                            ?: when {
-                                text.contains("1080", true) -> 1080
-                                text.contains("720", true) -> 720
-                                text.contains("480", true) -> 480
-                                text.contains("360", true) -> 360
-                                else -> null
-                            }
-                    }
-                    if (state.mode == "sub-id") {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (idResolutions.isNotEmpty()) {
-                                Text("Quality", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colors.onSurfaceVariant)
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    QualityChip("Auto", selectedIdRes == null) { vm.selectAutoServer() }
-                                    idResolutions.forEach { h ->
-                                        QualityChip("${h}p", selectedIdRes == h) { vm.selectServerByResolution(h) }
-                                    }
-                                }
-                            } else if (state.servers.size > 1) {
-                                Text("Source", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colors.onSurfaceVariant)
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    state.servers.forEach { srv ->
-                                        val selected = srv.id == state.selectedServer?.id
-                                        QualityChip(srv.name, selected) { vm.selectServer(srv) }
-                                    }
-                                }
-                            } else {
-                                Text("Quality: Auto", fontSize = 12.sp, color = colors.onSurfaceVariant)
-                            }
-                        }
-                    } else {
-                        Text("Quality: Auto (HLS)", fontSize = 12.sp, color = colors.onSurfaceVariant)
-                    }
                 }
             }
 
@@ -562,20 +510,6 @@ fun WatchScreen(
             },
             onClear = { vm.clearCustomSubtitle(); customSubtitleInput = ""; showSubtitleDialog = false }
         )
-    }
-}
-
-@Composable
-private fun QualityChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    val colors = CerydraTheme.colors
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(if (selected) colors.primary else colors.surfaceContainer)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp)
-    ) {
-        Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (selected) colors.onPrimary else colors.onSurfaceVariant)
     }
 }
 
