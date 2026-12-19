@@ -4,6 +4,8 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.mugenwatch.app.data.ApiResult
+import com.mugenwatch.app.data.DiscordImageUploader
+import com.mugenwatch.app.data.DiscordRpc
 import com.mugenwatch.app.data.GenreBentoUi
 import com.mugenwatch.app.data.GenresData
 import com.mugenwatch.app.data.LocalStore
@@ -268,6 +270,14 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
     private val _incognito = MutableStateFlow(false)
     val incognito: StateFlow<Boolean> = _incognito.asStateFlow()
 
+    private val _discordToken = MutableStateFlow<String?>(null)
+    val discordToken: StateFlow<String?> = _discordToken.asStateFlow()
+    private val _discordRpcEnabled = MutableStateFlow(false)
+    val discordRpcEnabled: StateFlow<Boolean> = _discordRpcEnabled.asStateFlow()
+    private var discordRpc: DiscordRpc? = null
+    private val discordImageUploader = DiscordImageUploader()
+    private var lastPresenceKey: String? = null
+
     private val _user = MutableStateFlow<UserDto?>(null)
     val user: StateFlow<UserDto?> = _user.asStateFlow()
     private val _userLoading = MutableStateFlow(true)
@@ -298,6 +308,18 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch { store.autoNext.collect { _autoNext.value = it } }
         viewModelScope.launch { store.autoSync.collect { _autoSync.value = it } }
         viewModelScope.launch { store.incognito.collect { _incognito.value = it } }
+        viewModelScope.launch { store.discordRpcEnabled.collect { _discordRpcEnabled.value = it } }
+        viewModelScope.launch {
+            store.discordToken.collect { token ->
+                _discordToken.value = token
+                discordRpc?.clearCachedToken()
+                discordRpc = if (token.isNullOrBlank()) null
+                else DiscordRpc(token, getApplication<android.app.Application>().cacheDir) {
+                    _discordRpcEnabled.value = false
+                    viewModelScope.launch { store.setDiscordRpcEnabled(false) }
+                }
+            }
+        }
         viewModelScope.launch { store.librarySettings.collect { _librarySettings.value = it } }
         viewModelScope.launch { store.searchHistory.collect { _searchHistory.value = it } }
         viewModelScope.launch {
@@ -594,6 +616,74 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
                 api.updateIncognito(next)
             }
         }
+    }
+
+    fun setDiscordToken(token: String?) {
+        viewModelScope.launch { store.setDiscordToken(token) }
+    }
+
+    fun setDiscordRpcEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            store.setDiscordRpcEnabled(enabled)
+            if (!enabled) {
+                discordRpc?.clear()
+                lastPresenceKey = null
+            }
+        }
+    }
+
+    /** Push "watching" activity to Discord. Called from the player on play/state change. */
+    fun updateDiscordPresence(
+        title: String,
+        episode: String,
+        poster: String?,
+        isPlaying: Boolean,
+        positionMs: Long,
+        durationMs: Long
+    ) {
+        if (!_discordRpcEnabled.value || discordRpc == null) return
+        val key = listOf(title, episode, isPlaying).joinToString("|")
+        if (key == lastPresenceKey && isPlaying) return
+        lastPresenceKey = key
+        viewModelScope.launch {
+            val rpc = discordRpc ?: return@launch
+            if (!isPlaying) {
+                rpc.clear()
+                return@launch
+            }
+            val largeImage = poster?.let { url ->
+                discordImageUploader.upload(
+                    withContext(Dispatchers.IO) {
+                        java.net.URL(url).openStream().use { it.readBytes() }
+                    }
+                )
+            }
+            val start = System.currentTimeMillis() - positionMs.coerceAtLeast(0L)
+            val end = if (durationMs > 0) start + durationMs else null
+            rpc.newActivity(
+                DiscordRpc.Activity(
+                    applicationId = DiscordRpc.APPLICATION_ID,
+                    name = "MugenWatch",
+                    platform = "android",
+                    type = 3, // Watching
+                    details = title.take(128),
+                    state = "Episode $episode".take(128),
+                    assets = DiscordRpc.Activity.Assets(
+                        largeImage = largeImage ?: DiscordRpc.PLAY_IMG,
+                        largeText = title.take(128),
+                        smallImage = DiscordRpc.PLAY_IMG,
+                        smallText = "MugenWatch"
+                    ),
+                    timestamps = DiscordRpc.Activity.Timestamps(start, end)
+                )
+            )
+        }
+    }
+
+    fun clearDiscordPresence() {
+        if (lastPresenceKey == null) return
+        lastPresenceKey = null
+        viewModelScope.launch { discordRpc?.clear() }
     }
 
     // ─── Search (tokenized hybrid search like SearchPage.tsx) ───────

@@ -27,6 +27,7 @@ import com.mugenwatch.app.ui.components.NotchedBottomBar
 import com.mugenwatch.app.ui.screens.AboutScreen
 import com.mugenwatch.app.ui.screens.AuthWebViewScreen
 import com.mugenwatch.app.ui.screens.DetailScreen
+import com.mugenwatch.app.ui.screens.DiscordLoginScreen
 import com.mugenwatch.app.ui.screens.GenreScreen
 import com.mugenwatch.app.ui.screens.HistoryScreen
 import com.mugenwatch.app.ui.screens.HomeScreen
@@ -152,7 +153,8 @@ fun MugenWatchApp(vm: MugenWatchViewModel) {
                     onOpenSettings = { navController.navigate("settings") },
                     onOpenAbout = { navController.navigate("about") },
                     onOpenDiscordLogin = { navController.navigate("auth/discord") },
-                    onOpenMalConnect = { navController.navigate("auth/mal") }
+                    onOpenMalConnect = { navController.navigate("auth/mal") },
+                    onOpenDiscordRpcLogin = { navController.navigate("auth/discord-rpc") }
                 )
             }
 
@@ -182,6 +184,13 @@ fun MugenWatchApp(vm: MugenWatchViewModel) {
                     vm = vm,
                     authPath = "/api/auth/mal",
                     title = "Connect MyAnimeList",
+                    onDone = { navController.popBackStack() }
+                )
+            }
+
+            composable("auth/discord-rpc") {
+                DiscordLoginScreen(
+                    vm = vm,
                     onDone = { navController.popBackStack() }
                 )
             }

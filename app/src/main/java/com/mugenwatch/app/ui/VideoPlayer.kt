@@ -339,6 +339,7 @@ fun Md3VideoPlayer(
     onEnded: () -> Unit,
     onError: () -> Unit,
     onProgress: (current: Double, duration: Double) -> Unit,
+    onPlayingStateChange: ((playing: Boolean, positionMs: Long, durationMs: Long) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -585,6 +586,7 @@ fun Md3VideoPlayer(
             if (tick % 10 == 0 && durationMs > 0 && currentPos > 0) {
                 onProgress(currentPos / 1000.0, durationMs / 1000.0)
             }
+            onPlayingStateChange?.invoke(isPlaying, currentPos, durationMs)
             tick++
             delay(500)
         }

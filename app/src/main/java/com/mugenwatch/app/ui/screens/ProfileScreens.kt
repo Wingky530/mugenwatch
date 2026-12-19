@@ -28,12 +28,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.BookmarkRemove
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Login
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Mail
@@ -86,10 +89,13 @@ fun ProfileScreen(
     onOpenSettings: () -> Unit,
     onOpenAbout: () -> Unit,
     onOpenDiscordLogin: () -> Unit,
-    onOpenMalConnect: () -> Unit
+    onOpenMalConnect: () -> Unit,
+    onOpenDiscordRpcLogin: () -> Unit = {}
 ) {
     val colors = CerydraTheme.colors
     val user by vm.user.collectAsState()
+    val discordToken by vm.discordToken.collectAsState()
+    val discordRpcEnabled by vm.discordRpcEnabled.collectAsState()
     var confirmLogout by remember { mutableStateOf(false) }
     var confirmMalDisconnect by remember { mutableStateOf(false) }
 
@@ -168,6 +174,54 @@ fun ProfileScreen(
                     subtitle = "View your watch activity and top genres",
                     onClick = onOpenStatistics
                 )
+            }
+        }
+
+        // Section: Discord Rich Presence
+        item {
+            SettingsGroup(title = "Discord Rich Presence") {
+                MenuRowItem(
+                    icon = Icons.Filled.Link,
+                    iconBg = colors.primary.copy(alpha = 0.14f),
+                    iconTint = colors.primary,
+                    title = if (discordToken.isNullOrBlank()) "Connect Discord" else "Discord connected",
+                    subtitle = if (discordToken.isNullOrBlank())
+                        "Login to discord.com to show what you're watching"
+                    else if (discordRpcEnabled) "Rich Presence is active"
+                    else "Rich Presence is off",
+                    onClick = onOpenDiscordRpcLogin,
+                    trailingIcon = if (discordToken.isNullOrBlank()) Icons.Filled.ChevronRight else Icons.Filled.Check
+                )
+                if (!discordToken.isNullOrBlank()) {
+                    MenuDivider()
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
+                            Text("Show watching status", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            Text("Display anime & episode on Discord", fontSize = 11.sp, color = colors.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = discordRpcEnabled,
+                            onCheckedChange = { vm.setDiscordRpcEnabled(it) },
+                            colors = SwitchDefaults.colors(checkedThumbColor = colors.primary, checkedTrackColor = colors.primary.copy(alpha = 0.4f))
+                        )
+                    }
+                    MenuDivider()
+                    MenuRowItem(
+                        icon = Icons.Filled.LinkOff,
+                        title = "Disconnect Discord",
+                        subtitle = "Clear saved token",
+                        iconTint = colors.errorLight,
+                        onClick = {
+                            vm.setDiscordRpcEnabled(false)
+                            vm.setDiscordToken(null)
+                        },
+                        showChevron = false
+                    )
+                }
             }
         }
 

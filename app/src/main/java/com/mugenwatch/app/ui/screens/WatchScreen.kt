@@ -49,6 +49,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -118,6 +119,10 @@ fun WatchScreen(
         vm.loadPlayer(title, poster, anilistId, animeId, episode)
     }
 
+    DisposableEffect(Unit) {
+        onDispose { vm.clearDiscordPresence() }
+    }
+
     val initialPosMs = remember(history, animeId, anilistId, episode) {
         val match = history.firstOrNull {
             (it.animeId == animeId || (anilistId != null && it.anilistId == anilistId)) && it.episode == episode
@@ -169,7 +174,10 @@ fun WatchScreen(
                     onNextEp = nextEp?.let { ep -> { onSwitchEpisode(state.animeId.ifBlank { animeId }, ep, anilistId, title, poster) } },
                     onEnded = { if (autoNext && nextEp != null) onSwitchEpisode(state.animeId.ifBlank { animeId }, nextEp, anilistId, title, poster) },
                     onError = { vm.tryNextServerOrFallback() },
-                    onProgress = { cur, dur -> vm.saveProgress(title, poster, anilistId, state.animeId.ifBlank { animeId.orEmpty() }, episode, cur, dur) }
+                    onProgress = { cur, dur -> vm.saveProgress(title, poster, anilistId, state.animeId.ifBlank { animeId.orEmpty() }, episode, cur, dur) },
+                    onPlayingStateChange = { playing, pos, dur ->
+                        vm.updateDiscordPresence(title, episode, poster, playing, pos, dur)
+                    }
                 )
                 megaPlayUrl != null || state.embedUrl != null -> IframeWebViewPlayer(
                     url = megaPlayUrl ?: state.embedUrl!!,
@@ -271,7 +279,10 @@ fun WatchScreen(
                     onNextEp = nextEp?.let { ep -> { onSwitchEpisode(state.animeId.ifBlank { animeId }, ep, anilistId, title, poster) } },
                     onEnded = { if (autoNext && nextEp != null) onSwitchEpisode(state.animeId.ifBlank { animeId }, nextEp, anilistId, title, poster) },
                     onError = { vm.tryNextServerOrFallback() },
-                    onProgress = { cur, dur -> vm.saveProgress(title, poster, anilistId, state.animeId.ifBlank { animeId.orEmpty() }, episode, cur, dur) }
+                    onProgress = { cur, dur -> vm.saveProgress(title, poster, anilistId, state.animeId.ifBlank { animeId.orEmpty() }, episode, cur, dur) },
+                    onPlayingStateChange = { playing, pos, dur ->
+                        vm.updateDiscordPresence(title, episode, poster, playing, pos, dur)
+                    }
                 )
                 megaPlayUrl != null || state.embedUrl != null -> {
                     IframeWebViewPlayer(
