@@ -678,27 +678,17 @@ fun AnimeCard(
     }
 }
 
-// ─── ChessSpinner (matches ChessSpinner.tsx) ─────────────────────────
+// ─── LoadingSpinner ─────────────────────────────────────────────────
 @Composable
 fun ChessSpinner(modifier: Modifier = Modifier) {
     val colors = CerydraTheme.colors
-    val infinite = rememberInfiniteTransition(label = "chess_spin")
-    val angle by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart),
-        label = "angle"
-    )
     Box(modifier = modifier.size(56.dp), contentAlignment = Alignment.Center) {
         CircularProgressIndicator(
-            modifier = Modifier
-                .size(52.dp)
-                .rotate(angle),
+            modifier = Modifier.size(48.dp),
             color = colors.primary,
             trackColor = colors.surfaceContainerHigh,
             strokeWidth = 3.dp
         )
-        Text(text = "♛", fontSize = 24.sp, color = colors.primary)
     }
 }
 

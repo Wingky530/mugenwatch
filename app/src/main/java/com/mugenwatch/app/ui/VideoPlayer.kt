@@ -93,6 +93,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -100,6 +101,9 @@ import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.net.URL
 import com.mugenwatch.app.ui.components.formatTimeMMSS
 import com.mugenwatch.app.ui.theme.CerydraTheme
 import kotlinx.coroutines.delay
@@ -245,6 +249,66 @@ fun WaveSeekbar(
     }
 }
 
+private data class SubtitleCue(val startMs: Long, val endMs: Long, val text: String)
+
+private fun parseSubtitleTime(raw: String): Long? {
+    val t = raw.trim().replace(',', '.')
+    val parts = t.split(":")
+    return try {
+        val (h, m, s) = when (parts.size) {
+            3 -> Triple(parts[0].toLong(), parts[1].toLong(), parts[2])
+            2 -> Triple(0L, parts[0].toLong(), parts[1])
+            else -> return null
+        }
+        val secParts = s.split(".")
+        val sec = secParts[0].toLong()
+        val ms = (secParts.getOrNull(1) ?: "0").padEnd(3, '0').take(3).toLong()
+        ((h * 3600 + m * 60 + sec) * 1000 + ms)
+    } catch (_: Exception) { null }
+}
+
+private fun parseSubtitleCues(raw: String): List<SubtitleCue> {
+    val clean = raw.replace("\uFEFF", "").replace("\r\n", "\n").replace('\r', '\n')
+    val blocks = clean.split(Regex("\n\n+"))
+    val cues = mutableListOf<SubtitleCue>()
+    for (block in blocks) {
+        val lines = block.lines().map { it.trimEnd() }.filter { it.isNotBlank() }
+        if (lines.isEmpty()) continue
+        val timeLineIdx = lines.indexOfFirst { it.contains("-->") }
+        if (timeLineIdx == -1) continue
+        val timeLine = lines[timeLineIdx]
+        val times = timeLine.split("-->")
+        if (times.size < 2) continue
+        val start = parseSubtitleTime(times[0].trim().split(" ").first()) ?: continue
+        val end = parseSubtitleTime(times[1].trim().split(" ").first()) ?: continue
+        val textLines = lines.drop(timeLineIdx + 1)
+            .filter { !it.matches(Regex("^\\d+$")) }
+            .map { it.replace(Regex("<[^>]+>"), "").replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").trim() }
+            .filter { it.isNotBlank() }
+        if (textLines.isEmpty()) continue
+        cues.add(SubtitleCue(start, end, textLines.joinToString("\n")))
+    }
+    return cues.sortedBy { it.startMs }
+}
+
+@Composable
+private fun SubtitleOverlay(text: String?, modifier: Modifier = Modifier) {
+    if (text.isNullOrBlank()) return
+    Box(modifier = modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 18.dp), contentAlignment = Alignment.BottomCenter) {
+        Text(
+            text = text,
+            color = Color.White,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.SemiBold,
+            lineHeight = 20.sp,
+            modifier = Modifier
+                .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(6.dp))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+        )
+    }
+}
+
 // ─── Custom MD3 ExoPlayer (matches Md3VideoPlayer.tsx) ───────────────
 @OptIn(UnstableApi::class)
 @Composable
@@ -263,6 +327,7 @@ fun Md3VideoPlayer(
     subtitleMode: String = "BUILTIN",
     subtitleTracks: List<com.mugenwatch.app.data.model.SubtitleTrackDto> = emptyList(),
     customSubtitleUrl: String? = null,
+    preferredAudioLanguage: String? = null,
     onSelectSubtitle: (String?) -> Unit = {},
     onSelectCustomSubtitle: () -> Unit = {},
     onToggleSubtitleOff: () -> Unit = {},
@@ -293,7 +358,11 @@ fun Md3VideoPlayer(
     var speed by remember { mutableFloatStateOf(1f) }
     var showSpeedMenu by remember { mutableStateOf(false) }
     var showCcMenu by remember { mutableStateOf(false) }
+    var showQualityMenu by remember { mutableStateOf(false) }
     var videoHeight by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var availableQualities by remember { mutableStateOf<List<Int>>(emptyList()) }
+    var selectedQuality by remember { mutableStateOf<Int?>(null) } // null = Auto
+    var subtitleCues by remember { mutableStateOf<List<SubtitleCue>>(emptyList()) }
     var toastText by remember { mutableStateOf<String?>(null) }
     var interactionTick by remember { mutableLongStateOf(0L) }
 
@@ -361,15 +430,37 @@ fun Md3VideoPlayer(
 
         ExoPlayer.Builder(context).build().apply {
             val initialLang = guessSubtitleLang(subtitleLabel)
-            trackSelectionParameters = trackSelectionParameters.buildUpon()
+            val b = trackSelectionParameters.buildUpon()
                 .setPreferredTextLanguage(if (subtitleUrl.isNullOrBlank()) null else initialLang)
                 .setSelectUndeterminedTextLanguage(true)
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, subtitleUrl.isNullOrBlank())
-                .build()
+            if (!preferredAudioLanguage.isNullOrBlank()) b.setPreferredAudioLanguage(preferredAudioLanguage)
+            trackSelectionParameters = b.build()
             setMediaSource(buildMediaSource(subtitleUrl, subtitleLabel))
             if (initialPositionMs > 0L) seekTo(initialPositionMs)
             prepare()
             playWhenReady = true
+        }
+    }
+
+    // Load subtitle cues for Compose overlay (reliable fallback)
+    LaunchedEffect(subtitleUrl) {
+        if (subtitleUrl.isNullOrBlank()) {
+            subtitleCues = emptyList()
+            return@LaunchedEffect
+        }
+        subtitleCues = try {
+            val text = withContext(Dispatchers.IO) {
+                val uri = Uri.parse(subtitleUrl)
+                when (uri.scheme?.lowercase()) {
+                    "content" -> context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
+                    "file" -> java.io.File(uri.path ?: subtitleUrl).readText()
+                    else -> URL(subtitleUrl).openStream().bufferedReader().use { it.readText() }
+                }
+            }
+            parseSubtitleCues(text)
+        } catch (_: Exception) {
+            emptyList()
         }
     }
 
@@ -405,11 +496,12 @@ fun Md3VideoPlayer(
         } else {
             ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem)
         }
-        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+        val b = exoPlayer.trackSelectionParameters.buildUpon()
             .setPreferredTextLanguage(if (subtitleUrl.isNullOrBlank()) null else guessSubtitleLang(subtitleLabel))
             .setSelectUndeterminedTextLanguage(true)
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, subtitleUrl.isNullOrBlank())
-            .build()
+        if (!preferredAudioLanguage.isNullOrBlank()) b.setPreferredAudioLanguage(preferredAudioLanguage)
+        exoPlayer.trackSelectionParameters = b.build()
         exoPlayer.setMediaSource(mediaSource, pos)
         exoPlayer.prepare()
         exoPlayer.playWhenReady = wasPlaying
@@ -435,6 +527,20 @@ fun Md3VideoPlayer(
 
             override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
                 videoHeight = videoSize.height
+            }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                val heights = tracks.groups
+                    .filter { it.type == C.TRACK_TYPE_VIDEO }
+                    .flatMap { group ->
+                        (0 until group.length).mapNotNull { i ->
+                            val fmt = group.getTrackFormat(i)
+                            fmt.height.takeIf { h -> h > 0 }
+                        }
+                    }
+                    .distinct()
+                    .sortedDescending()
+                if (heights.isNotEmpty()) availableQualities = heights
             }
         }
         exoPlayer.addListener(listener)
@@ -484,8 +590,24 @@ fun Md3VideoPlayer(
         }
     }
 
+    LaunchedEffect(preferredAudioLanguage) {
+        if (preferredAudioLanguage.isNullOrBlank()) return@LaunchedEffect
+        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+            .setPreferredAudioLanguage(preferredAudioLanguage)
+            .build()
+    }
+
+    // Quality selection (HLS/video tracks)
+    LaunchedEffect(selectedQuality) {
+        val b = exoPlayer.trackSelectionParameters.buildUpon().clearVideoSizeConstraints()
+        if (selectedQuality != null) {
+            b.setMaxVideoSize(Int.MAX_VALUE, selectedQuality)
+        }
+        exoPlayer.trackSelectionParameters = b.build()
+    }
+
     // Auto-hide controls after 3s
-    LaunchedEffect(controlsVisible, interactionTick, isPlaying, showSpeedMenu, showCcMenu) {
+    LaunchedEffect(controlsVisible, interactionTick, isPlaying, showSpeedMenu, showCcMenu, showQualityMenu) {
         if (controlsVisible && isPlaying && !showSpeedMenu && !showCcMenu) {
             delay(3000)
             controlsVisible = false
@@ -553,6 +675,16 @@ fun Md3VideoPlayer(
                 modifier = Modifier.align(Alignment.Center).size(48.dp)
             )
         }
+
+        // Subtitle overlay (reliable fallback)
+        val currentSubtitle = remember(currentPos, subtitleCues) {
+            if (subtitleCues.isEmpty()) null
+            else subtitleCues.firstOrNull { currentPos in it.startMs..it.endMs }?.text
+        }
+        SubtitleOverlay(
+            text = if (subtitleMode == "OFF") null else currentSubtitle,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = if (controlsVisible && !locked) 92.dp else 28.dp)
+        )
 
         // Skip toast feedback
         toastText?.let { msg ->
@@ -718,8 +850,9 @@ fun Md3VideoPlayer(
                         }
 
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            // Resolution badge (dynamic, from actual video)
+                            // Resolution / quality selector
                             val resLabel = when {
+                                selectedQuality != null -> "${selectedQuality}p"
                                 videoHeight >= 2000 -> "4K"
                                 videoHeight >= 1400 -> "1440p"
                                 videoHeight >= 1000 -> "1080p"
@@ -728,14 +861,56 @@ fun Md3VideoPlayer(
                                 videoHeight > 0 -> "${videoHeight}p"
                                 else -> "AUTO"
                             }
-                            Box(
-                                modifier = Modifier
-                                    .padding(end = 2.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(Color.White.copy(alpha = 0.12f))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                            ) {
-                                Text(resLabel, color = Color.White.copy(alpha = 0.85f), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            Box {
+                                Box(
+                                    modifier = Modifier
+                                        .padding(end = 2.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(Color.White.copy(alpha = 0.12f))
+                                        .clickable { showQualityMenu = true; interactionTick++ }
+                                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                                ) {
+                                    Text(resLabel, color = Color.White.copy(alpha = 0.9f), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                }
+                                DropdownMenu(
+                                    expanded = showQualityMenu,
+                                    onDismissRequest = { showQualityMenu = false },
+                                    modifier = Modifier.background(colors.surfaceContainerHigh)
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("QUALITY", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = colors.onSurfaceVariant) },
+                                        onClick = {}, enabled = false
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                "Auto",
+                                                fontWeight = if (selectedQuality == null) FontWeight.Bold else FontWeight.Normal,
+                                                color = if (selectedQuality == null) colors.primary else colors.onSurface
+                                            )
+                                        },
+                                        onClick = { selectedQuality = null; showQualityMenu = false }
+                                    )
+                                    availableQualities.forEach { h ->
+                                        val label = if (h >= 2000) "4K (${h}p)" else "${h}p"
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    label,
+                                                    fontWeight = if (selectedQuality == h) FontWeight.Bold else FontWeight.Normal,
+                                                    color = if (selectedQuality == h) colors.primary else colors.onSurface
+                                                )
+                                            },
+                                            onClick = { selectedQuality = h; showQualityMenu = false }
+                                        )
+                                    }
+                                    if (availableQualities.isEmpty()) {
+                                        DropdownMenuItem(
+                                            text = { Text("No other quality", color = colors.onSurfaceVariant, fontSize = 12.sp) },
+                                            onClick = {}, enabled = false
+                                        )
+                                    }
+                                }
                             }
 
                             // Autonext toggle

@@ -1134,8 +1134,9 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
 
             when (val result = api.servers(id = resolvedId, episode = episode, mode = mode, anilistId = anilistId?.toString(), nocache = false, probe = false)) {
                 is ApiResult.Success -> {
-                    val servers = result.data.servers
-                    val selected = pickServer(servers)
+                    val allServers = result.data.servers
+                    val servers = serversForMode(allServers, mode)
+                    val selected = pickServer(allServers, mode)
                     val resolved = resolveServerSelection(selected, anilistId, episode, mode)
                     _player.value = _player.value.copy(
                         loading = false,
@@ -1257,7 +1258,13 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun enableMegaPlayFallback() {
-        _player.value = _player.value.copy(
+        val p = _player.value
+        // Never cross EN <-> Sub ID. MegaPlay fallback is only for EN modes.
+        if (p.mode == "sub-id") {
+            _player.value = p.copy(error = "No playable Sub ID server available")
+            return
+        }
+        _player.value = p.copy(
             useMegaPlayFallback = true,
             videoUrl = null,
             embedUrl = null,
@@ -1268,12 +1275,47 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
 
     fun tryNextServerOrFallback() {
         val p = _player.value
-        val idx = p.servers.indexOfFirst { it.id == p.selectedServer?.id }
-        val next = p.servers.drop(idx + 1).firstOrNull { !it.deviceUrl.isNullOrBlank() || !it.proxyUrl.isNullOrBlank() || !it.embedUrl.isNullOrBlank() }
+        val candidates = serversForMode(p.servers, p.mode)
+        val idx = candidates.indexOfFirst { it.id == p.selectedServer?.id }
+        val next = candidates.drop((idx + 1).coerceAtLeast(0)).firstOrNull { !it.deviceUrl.isNullOrBlank() || !it.proxyUrl.isNullOrBlank() || !it.embedUrl.isNullOrBlank() }
         if (next != null) {
             selectServer(next)
-        } else if (p.anilistId != null && !p.useMegaPlayFallback) {
+        } else if (p.mode != "sub-id" && p.anilistId != null && !p.useMegaPlayFallback) {
             enableMegaPlayFallback()
+        } else {
+            _player.value = p.copy(error = if (p.mode == "sub-id") "No playable Sub ID server available" else "No playable server available")
+        }
+    }
+
+    fun selectServerByResolution(height: Int) {
+        val p = _player.value
+        val candidates = serversForMode(p.servers, p.mode)
+        val match = candidates.firstOrNull { parseServerQuality(it) == height && (!it.deviceUrl.isNullOrBlank() || !it.embedUrl.isNullOrBlank() || !it.proxyUrl.isNullOrBlank()) }
+            ?: candidates.firstOrNull { parseServerQuality(it) == height }
+        if (match != null) selectServer(match)
+    }
+
+    fun selectAutoServer() {
+        val p = _player.value
+        val best = pickServer(p.servers, p.mode)
+        if (best != null) selectServer(best)
+    }
+
+    fun availableServerResolutions(): List<Int> {
+        val p = _player.value
+        return serversForMode(p.servers, p.mode).mapNotNull { parseServerQuality(it) }.distinct().sortedDescending()
+    }
+
+    private fun parseServerQuality(server: ServerDto): Int? {
+        val text = listOfNotNull(server.quality, server.name, server.id).joinToString(" ")
+        val m = Regex("""(\d{3,4})p""", RegexOption.IGNORE_CASE).find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        if (m != null) return m
+        return when {
+            text.contains("1080", true) -> 1080
+            text.contains("720", true) -> 720
+            text.contains("480", true) -> 480
+            text.contains("360", true) -> 360
+            else -> null
         }
     }
 
@@ -1485,8 +1527,20 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
         return ResolvedServer(videoUrl = videoUrl, embedUrl = embedUrl, externalUrl = externalUrl, subtitles = server.subtitles)
     }
 
-    private fun pickServer(servers: List<ServerDto>): ServerDto? {
-        val nonMega = servers.filterNot { it.name.contains("megaplay", ignoreCase = true) }
+    private fun isIdProvider(server: ServerDto): Boolean {
+        val n = server.name.lowercase()
+        val id = server.id.lowercase()
+        return n.contains("samehadaku") || n.contains("otakudesu") || n.contains("anichin") ||
+            id.contains("samehadaku") || id.contains("otakudesu")
+    }
+
+    private fun serversForMode(servers: List<ServerDto>, mode: String): List<ServerDto> {
+        return if (mode == "sub-id") servers else servers.filterNot { isIdProvider(it) }
+    }
+
+    private fun pickServer(servers: List<ServerDto>, mode: String = "sub"): ServerDto? {
+        val filtered = serversForMode(servers, mode)
+        val nonMega = filtered.filterNot { it.name.contains("megaplay", ignoreCase = true) }
         fun pick(list: List<ServerDto>): ServerDto? =
             list.firstOrNull { it.kind == "direct" && !it.deviceUrl.isNullOrBlank() }
                 ?: list.firstOrNull { it.kind == "direct" && !it.proxyUrl.isNullOrBlank() }
@@ -1494,7 +1548,7 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
                 ?: list.firstOrNull { !it.proxyUrl.isNullOrBlank() }
                 ?: list.firstOrNull { !it.embedUrl.isNullOrBlank() }
                 ?: list.firstOrNull()
-        return pick(nonMega) ?: pick(servers)
+        return pick(nonMega) ?: pick(filtered)
     }
 
     private suspend fun fetchMediaList(query: String, variables: JsonObject): List<AnimeCardUi> {
