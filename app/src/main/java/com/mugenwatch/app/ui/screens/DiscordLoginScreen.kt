@@ -1,12 +1,10 @@
 package com.mugenwatch.app.ui.screens
 
 import android.annotation.SuppressLint
-import android.graphics.Bitmap
-import android.os.Build
-import android.webkit.CookieManager
-import android.webkit.WebResourceError
-import android.webkit.WebResourceRequest
-import android.webkit.WebStorage
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.JsResult
+import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
@@ -39,10 +37,10 @@ import com.mugenwatch.app.ui.MugenWatchViewModel
 import com.mugenwatch.app.ui.theme.CerydraTheme
 
 /**
- * Logs into discord.com inside a WebView and captures the user token from
- * localStorage once the login redirects to discord.com/app. Uses the same
- * tricks as echo-discord: custom UA, cleared WebStorage, overridden
- * localStorage.removeItem and stop detection via visited history.
+ * Discord login via WebView, following the proven Kizzy method:
+ * - default WebView UA (Samsung UA only on Motorola, whose UA parsing Discord breaks)
+ * - detect redirect to /app in shouldOverrideUrlLoading
+ * - read token via iframe + alert, captured in onJsAlert
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -51,32 +49,7 @@ fun DiscordLoginScreen(
     onDone: () -> Unit
 ) {
     val colors = CerydraTheme.colors
-    val status = remember { mutableStateOf("Loading Discord…") }
-    val webViewRef = remember { mutableStateOf<WebView?>(null) }
-    val tokenAttempt = remember { mutableStateOf(0) }
-
-    fun captureToken(view: WebView, attempt: Int) {
-        view.evaluateJavascript(
-            """
-            (function() {
-              try { return window.localStorage.getItem('token') || ''; }
-              catch (e) { return ''; }
-            })()
-            """.trimIndent()
-        ) { result ->
-            val token = result?.trim('"').orEmpty()
-            if (token.length > 60) {
-                vm.setDiscordToken(token)
-                vm.setDiscordRpcEnabled(true)
-                onDone()
-            } else if (attempt < 12) {
-                status.value = "Mengambil token… ($attempt/12)"
-                view.postDelayed({ captureToken(view, attempt + 1) }, 500)
-            } else {
-                status.value = "Gagal ambil token. Coba 'Paste token manual' di Profile."
-            }
-        }
-    }
+    val status = remember { mutableStateOf("Membuka Discord…") }
 
     Column(modifier = Modifier.fillMaxSize().background(colors.background)) {
         Row(
@@ -91,58 +64,56 @@ fun DiscordLoginScreen(
         Box(modifier = Modifier.fillMaxSize()) {
             AndroidView(
                 factory = { ctx ->
-                    WebStorage.getInstance().deleteAllData()
-                    CookieManager.getInstance().removeAllCookies(null)
-                    CookieManager.getInstance().flush()
                     WebView(ctx).apply {
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.databaseEnabled = true
-                        settings.userAgentString =
-                            "Mozilla/5.0 (Linux; Android 2; Jeff Bezos) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/66.0.3359.158 Mobile Safari/537.36"
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            settings.isAlgorithmicDarkeningAllowed = true
-                        }
-                        CookieManager.getInstance().setAcceptCookie(true)
-                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
                         webViewClient = object : WebViewClient() {
-                            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                super.onPageStarted(view, url, favicon)
-                                // Prevent Discord from wiping the token from localStorage
-                                view?.evaluateJavascript(
-                                    "try { window.localStorage.removeItem = function(){ return true; }; } catch(e) {}",
-                                    null
-                                )
-                            }
-
-                            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
-                                super.doUpdateVisitedHistory(view, url, isReload)
-                                if (url != null && url.startsWith("https://discord.com/app") && view != null) {
+                            @Deprecated("Deprecated in Java")
+                            override fun shouldOverrideUrlLoading(webView: WebView, url: String): Boolean {
+                                webView.stopLoading()
+                                if (url.endsWith("/app") || url.startsWith("https://discord.com/app")) {
                                     status.value = "Mengambil token…"
-                                    captureToken(view, 0)
+                                    webView.loadUrl(JS_SNIPPET)
                                 }
+                                return false
                             }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
-                                if (url != null && url.startsWith("https://discord.com/app") && view != null) {
-                                    captureToken(view, tokenAttempt.value)
-                                }
-                            }
-
-                            override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
-                                if (request?.isForMainFrame == true) {
-                                    status.value = "Gagal memuat Discord: ${error?.description ?: "network error"}"
+                                if (url != null && (url.endsWith("/app") || url.startsWith("https://discord.com/app"))) {
+                                    status.value = "Mengambil token…"
+                                    view.loadUrl(JS_SNIPPET)
                                 }
                             }
                         }
-                        webViewRef.value = this
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        if (android.os.Build.MANUFACTURER.equals("motorola", ignoreCase = true)) {
+                            settings.userAgentString = SAMSUNG_USER_AGENT
+                        }
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onJsAlert(view: WebView, url: String, message: String, result: JsResult): Boolean {
+                                val token = message.trim()
+                                if (token.length > 50) {
+                                    vm.setDiscordToken(token)
+                                    vm.setDiscordRpcEnabled(true)
+                                    onDone()
+                                } else {
+                                    status.value = "Gagal ambil token. Coba 'Paste token manual' di Profile."
+                                }
+                                result.confirm()
+                                view.visibility = View.GONE
+                                return true
+                            }
+                        }
                         loadUrl("https://discord.com/login")
                     }
                 },
                 modifier = Modifier.fillMaxSize()
             )
-            if (status.value.contains("Loading") || status.value.contains("Mengambil")) {
+            if (status.value.contains("Membuka") || status.value.contains("Mengambil")) {
                 Column(
                     modifier = Modifier.align(Alignment.Center)
                         .background(Color.Black.copy(alpha = 0.7f), androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
@@ -155,18 +126,23 @@ fun DiscordLoginScreen(
                 }
             } else if (status.value.contains("Gagal")) {
                 Column(
-                    modifier = Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.75f), androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).padding(20.dp),
+                    modifier = Modifier.align(Alignment.Center)
+                        .background(Color.Black.copy(alpha = 0.75f), androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                        .padding(20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(status.value, color = Color.White, fontSize = 12.sp)
-                    TextButton(onClick = { webViewRef.value?.reload(); status.value = "Loading Discord…" }) {
-                        Text("Retry", color = colors.primary, fontWeight = FontWeight.Bold)
-                    }
                     TextButton(onClick = onDone) {
-                        Text("Kembali", color = colors.onSurfaceVariant)
+                        Text("Kembali", color = colors.primary, fontWeight = FontWeight.Bold)
                     }
                 }
             }
         }
     }
 }
+
+private const val JS_SNIPPET =
+    "javascript:(function(){var i=document.createElement('iframe');document.body.appendChild(i);alert(i.contentWindow.localStorage.token.slice(1,-1))})()"
+
+private const val SAMSUNG_USER_AGENT =
+    "Mozilla/5.0 (Linux; Android 14; SM-S921U; Build/UP1A.231005.007) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Mobile Safari/537.36"
