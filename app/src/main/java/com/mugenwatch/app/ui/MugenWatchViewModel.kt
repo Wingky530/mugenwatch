@@ -193,7 +193,11 @@ data class PlayerUiState(
     val comments: List<CommentDto> = emptyList(),
     val commentsLoading: Boolean = false,
     val subtitles: List<SubtitleTrackDto> = emptyList(),
-    val subtitleUrl: String? = null
+    val subtitleUrl: String? = null,
+    val subtitleLabel: String = "Subtitle",
+    val subtitleMode: String = "BUILTIN", // BUILTIN | CUSTOM | OFF
+    val customSubtitleUrl: String? = null,
+    val customSubtitleLabel: String? = null
 )
 
 data class ScheduleUiState(
@@ -1076,7 +1080,10 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
                 videoUrl = null,
                 embedUrl = null,
                 externalUrl = null,
-                useMegaPlayFallback = false
+                useMegaPlayFallback = false,
+                subtitles = emptyList(),
+                subtitleUrl = null,
+                subtitleLabel = "Subtitle"
             )
 
             // Resolve allanimeId if missing and we have anilistId
@@ -1141,10 +1148,9 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
                         externalUrl = resolved.externalUrl,
                         episodeSynopsis = result.data.episodeSynopsis ?: result.data.synopsis ?: "",
                         error = if (selected == null) "No playable server available" else null,
-                        useMegaPlayFallback = false,
-                        subtitles = resolved.subtitles,
-                        subtitleUrl = resolved.subtitles.firstOrNull()?.url
+                        useMegaPlayFallback = false
                     )
+                    _player.value = applySubtitleState(_player.value, resolved.subtitles)
                 }
                 is ApiResult.Error -> {
                     _player.value = _player.value.copy(
@@ -1160,17 +1166,16 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
     fun selectServer(server: ServerDto) {
         val p = _player.value
         val resolved = resolveServerSelection(server, p.anilistId, p.episode, p.mode)
-        _player.value = _player.value.copy(
+        val next = p.copy(
             selectedServer = server,
             videoUrl = resolved.videoUrl,
             headers = server.headers,
             embedUrl = resolved.embedUrl,
             externalUrl = resolved.externalUrl,
             useMegaPlayFallback = false,
-            error = null,
-            subtitles = resolved.subtitles,
-            subtitleUrl = resolved.subtitles.firstOrNull()?.url
+            error = null
         )
+        _player.value = applySubtitleState(next, resolved.subtitles)
     }
 
     fun switchPlayerMode(mode: String) {
@@ -1180,7 +1185,75 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun setSubtitleUrl(url: String?) {
-        _player.value = _player.value.copy(subtitleUrl = url?.trim()?.takeIf { it.isNotBlank() })
+        val clean = url?.trim()?.takeIf { it.isNotBlank() }
+        val p = _player.value
+        _player.value = if (clean == null) {
+            p.copy(subtitleUrl = null, subtitleMode = "OFF")
+        } else {
+            val match = p.subtitles.firstOrNull { it.url == clean }
+            val isCustom = match == null && clean == p.customSubtitleUrl
+            p.copy(
+                subtitleUrl = clean,
+                subtitleMode = if (isCustom) "CUSTOM" else "BUILTIN",
+                subtitleLabel = when {
+                    match != null -> match.label ?: match.lang ?: "Subtitle"
+                    isCustom -> p.customSubtitleLabel ?: "Custom"
+                    else -> "Subtitle"
+                }
+            )
+        }
+    }
+
+    fun setCustomSubtitle(url: String, label: String = "Custom") {
+        val clean = url.trim()
+        if (clean.isBlank()) return
+        val p = _player.value
+        _player.value = p.copy(
+            customSubtitleUrl = clean,
+            customSubtitleLabel = label,
+            subtitleUrl = clean,
+            subtitleMode = "CUSTOM",
+            subtitleLabel = label
+        )
+    }
+
+    fun clearCustomSubtitle() {
+        val p = _player.value
+        val next = p.copy(customSubtitleUrl = null, customSubtitleLabel = null)
+        _player.value = if (p.subtitleMode == "CUSTOM") applySubtitleState(next.copy(subtitleMode = "BUILTIN", subtitleUrl = null), next.subtitles) else next
+    }
+
+    fun toggleSubtitleOff() {
+        val p = _player.value
+        _player.value = if (p.subtitleMode == "OFF") {
+            val fallback = p.customSubtitleUrl?.takeIf { it.isNotBlank() }?.let { it to (p.customSubtitleLabel ?: "Custom") }
+                ?: p.subtitles.firstOrNull()?.let { it.url to (it.label ?: it.lang ?: "Subtitle") }
+            if (fallback != null) p.copy(subtitleUrl = fallback.first, subtitleLabel = fallback.second, subtitleMode = if (p.customSubtitleUrl == fallback.first) "CUSTOM" else "BUILTIN")
+            else p
+        } else {
+            p.copy(subtitleMode = "OFF", subtitleUrl = null)
+        }
+    }
+
+    private fun applySubtitleState(state: PlayerUiState, subtitles: List<SubtitleTrackDto>): PlayerUiState {
+        val custom = state.customSubtitleUrl?.takeIf { it.isNotBlank() }
+        val activeUrl = when (state.subtitleMode) {
+            "OFF" -> null
+            "CUSTOM" -> custom
+            else -> subtitles.firstOrNull()?.url
+        }
+        val label = when {
+            activeUrl == null -> "Off"
+            state.subtitleMode == "CUSTOM" -> state.customSubtitleLabel ?: "Custom"
+            else -> subtitles.firstOrNull { it.url == activeUrl }?.let { it.label ?: it.lang ?: "Subtitle" } ?: "Subtitle"
+        }
+        val mode = when {
+            activeUrl == null -> "OFF"
+            state.subtitleMode == "CUSTOM" && custom != null -> "CUSTOM"
+            subtitles.isNotEmpty() -> "BUILTIN"
+            else -> "OFF"
+        }
+        return state.copy(subtitles = subtitles, subtitleUrl = activeUrl, subtitleLabel = label, subtitleMode = mode)
     }
 
     fun enableMegaPlayFallback() {

@@ -2,6 +2,8 @@ package com.mugenwatch.app.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -43,6 +45,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -98,6 +101,18 @@ fun WatchScreen(
     var mobileTab by remember { mutableStateOf("episodes") }
     var showMenu by remember { mutableStateOf(false) }
     var showReportModal by remember { mutableStateOf(false) }
+    var showSubtitleDialog by remember { mutableStateOf(false) }
+    var customSubtitleInput by remember { mutableStateOf(state.customSubtitleUrl ?: "") }
+    val subtitleFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: Exception) {}
+            val name = uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':') ?: "Custom subtitle"
+            vm.setCustomSubtitle(uri.toString(), name)
+            showSubtitleDialog = false
+        }
+    }
 
     LaunchedEffect(animeId, episode, anilistId) {
         vm.loadPlayer(title, poster, anilistId, animeId, episode)
@@ -133,16 +148,22 @@ fun WatchScreen(
                     episode = episode,
                     prevEp = prevEp,
                     nextEp = nextEp,
-                    servers = state.servers,
-                    selectedServer = state.selectedServer,
                     autoNext = autoNext,
                     isFullscreen = true,
                     initialPositionMs = initialPosMs,
                     subtitleUrl = state.subtitleUrl,
-                    subtitleLabel = state.subtitles.firstOrNull { it.url == state.subtitleUrl }?.label ?: "Subtitle",
+                    subtitleLabel = state.subtitleLabel,
+                    subtitleMode = state.subtitleMode,
+                    subtitleTracks = state.subtitles,
+                    customSubtitleUrl = state.customSubtitleUrl,
+                    onSelectSubtitle = { url ->
+                        if (url == null) vm.setSubtitleUrl(null) else vm.setSubtitleUrl(url)
+                    },
+                    onSelectCustomSubtitle = { customSubtitleInput = state.customSubtitleUrl ?: ""; showSubtitleDialog = true },
+                    onToggleSubtitleOff = { vm.toggleSubtitleOff() },
+                    onMinimize = { isFullscreen = false },
                     onToggleFullscreen = { isFullscreen = false },
                     onToggleAutoNext = { vm.setAutoNext(!autoNext) },
-                    onSelectServer = { vm.selectServer(it) },
                     onPrevEp = prevEp?.let { ep -> { onSwitchEpisode(state.animeId.ifBlank { animeId }, ep, anilistId, title, poster) } },
                     onNextEp = nextEp?.let { ep -> { onSwitchEpisode(state.animeId.ifBlank { animeId }, ep, anilistId, title, poster) } },
                     onEnded = { if (autoNext && nextEp != null) onSwitchEpisode(state.animeId.ifBlank { animeId }, nextEp, anilistId, title, poster) },
@@ -152,6 +173,20 @@ fun WatchScreen(
                 megaPlayUrl != null || state.embedUrl != null -> IframeWebViewPlayer(
                     url = megaPlayUrl ?: state.embedUrl!!,
                     isFullscreen = true
+                )
+            }
+            if (showSubtitleDialog) {
+                SubtitleDialog(
+                    value = customSubtitleInput,
+                    onValueChange = { customSubtitleInput = it },
+                    onDismiss = { showSubtitleDialog = false },
+                    onPickFile = { subtitleFilePicker.launch(arrayOf("text/vtt", "application/x-subrip", "text/plain", "*/*")) },
+                    onApply = {
+                        val v = customSubtitleInput.trim()
+                        if (v.isNotBlank()) vm.setCustomSubtitle(v, "Custom URL")
+                        showSubtitleDialog = false
+                    },
+                    onClear = { vm.clearCustomSubtitle(); customSubtitleInput = ""; showSubtitleDialog = false }
                 )
             }
         }
@@ -213,16 +248,22 @@ fun WatchScreen(
                     episode = episode,
                     prevEp = prevEp,
                     nextEp = nextEp,
-                    servers = state.servers,
-                    selectedServer = state.selectedServer,
                     autoNext = autoNext,
                     isFullscreen = false,
                     initialPositionMs = initialPosMs,
                     subtitleUrl = state.subtitleUrl,
-                    subtitleLabel = state.subtitles.firstOrNull { it.url == state.subtitleUrl }?.label ?: "Subtitle",
+                    subtitleLabel = state.subtitleLabel,
+                    subtitleMode = state.subtitleMode,
+                    subtitleTracks = state.subtitles,
+                    customSubtitleUrl = state.customSubtitleUrl,
+                    onSelectSubtitle = { url ->
+                        if (url == null) vm.setSubtitleUrl(null) else vm.setSubtitleUrl(url)
+                    },
+                    onSelectCustomSubtitle = { customSubtitleInput = state.customSubtitleUrl ?: ""; showSubtitleDialog = true },
+                    onToggleSubtitleOff = { vm.toggleSubtitleOff() },
+                    onMinimize = { isFullscreen = false },
                     onToggleFullscreen = { isFullscreen = true },
                     onToggleAutoNext = { vm.setAutoNext(!autoNext) },
-                    onSelectServer = { vm.selectServer(it) },
                     onPrevEp = prevEp?.let { ep -> { onSwitchEpisode(state.animeId.ifBlank { animeId }, ep, anilistId, title, poster) } },
                     onNextEp = nextEp?.let { ep -> { onSwitchEpisode(state.animeId.ifBlank { animeId }, ep, anilistId, title, poster) } },
                     onEnded = { if (autoNext && nextEp != null) onSwitchEpisode(state.animeId.ifBlank { animeId }, nextEp, anilistId, title, poster) },
@@ -449,6 +490,21 @@ fun WatchScreen(
             }
         )
     }
+
+    if (showSubtitleDialog) {
+        SubtitleDialog(
+            value = customSubtitleInput,
+            onValueChange = { customSubtitleInput = it },
+            onDismiss = { showSubtitleDialog = false },
+            onPickFile = { subtitleFilePicker.launch(arrayOf("text/vtt", "application/x-subrip", "text/plain", "*/*")) },
+            onApply = {
+                val v = customSubtitleInput.trim()
+                if (v.isNotBlank()) vm.setCustomSubtitle(v, "Custom URL")
+                showSubtitleDialog = false
+            },
+            onClear = { vm.clearCustomSubtitle(); customSubtitleInput = ""; showSubtitleDialog = false }
+        )
+    }
 }
 
 @Composable
@@ -488,4 +544,48 @@ private fun WatchStatBox(label: String, value: String, valueColor: Color, modifi
         Text(label, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = colors.onSurfaceVariant, letterSpacing = 0.6.sp)
         Text(value, fontSize = 13.sp, fontWeight = FontWeight.Black, color = valueColor)
     }
+}
+ 
+@Composable
+private fun SubtitleDialog(
+    value: String,
+    onValueChange: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onPickFile: () -> Unit,
+    onApply: () -> Unit,
+    onClear: () -> Unit
+) {
+    val colors = CerydraTheme.colors
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surfaceContainer,
+        title = { Text("Custom Subtitle (Jimaku)", color = Color.White, fontWeight = FontWeight.Black) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Paste .vtt/.srt URL atau pilih file dari storage.", color = colors.onSurfaceVariant, fontSize = 12.sp)
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("Subtitle URL") },
+                    placeholder = { Text("https://.../subtitle.vtt") }
+                )
+                TextButton(onClick = onPickFile) {
+                    Text("Pilih file (.vtt/.srt)", color = colors.primary, fontWeight = FontWeight.Bold)
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onApply, colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = colors.onPrimary)) {
+                Text("Apply URL", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = onClear) { Text("Clear", color = colors.errorLight) }
+                TextButton(onClick = onDismiss) { Text("Cancel", color = colors.onSurfaceVariant) }
+            }
+        }
+    )
 }

@@ -31,12 +31,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.CloseFullscreen
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.FitScreen
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.OpenInFull
@@ -46,7 +48,7 @@ import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Forward10
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.VolumeOff
@@ -98,7 +100,6 @@ import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
-import com.mugenwatch.app.data.model.ServerDto
 import com.mugenwatch.app.ui.components.formatTimeMMSS
 import com.mugenwatch.app.ui.theme.CerydraTheme
 import kotlinx.coroutines.delay
@@ -254,16 +255,20 @@ fun Md3VideoPlayer(
     episode: String,
     prevEp: String?,
     nextEp: String?,
-    servers: List<ServerDto>,
-    selectedServer: ServerDto?,
     autoNext: Boolean,
     isFullscreen: Boolean,
     initialPositionMs: Long = 0L,
     subtitleUrl: String? = null,
     subtitleLabel: String = "Subtitle",
+    subtitleMode: String = "BUILTIN",
+    subtitleTracks: List<com.mugenwatch.app.data.model.SubtitleTrackDto> = emptyList(),
+    customSubtitleUrl: String? = null,
+    onSelectSubtitle: (String?) -> Unit = {},
+    onSelectCustomSubtitle: () -> Unit = {},
+    onToggleSubtitleOff: () -> Unit = {},
+    onMinimize: () -> Unit = {},
     onToggleFullscreen: () -> Unit,
     onToggleAutoNext: () -> Unit,
-    onSelectServer: (ServerDto) -> Unit,
     onPrevEp: (() -> Unit)?,
     onNextEp: (() -> Unit)?,
     onEnded: () -> Unit,
@@ -286,21 +291,80 @@ fun Md3VideoPlayer(
     var durationMs by remember { mutableLongStateOf(0L) }
     var bufferedPos by remember { mutableLongStateOf(0L) }
     var speed by remember { mutableFloatStateOf(1f) }
-    var showSettings by remember { mutableStateOf(false) }
+    var showSpeedMenu by remember { mutableStateOf(false) }
+    var showCcMenu by remember { mutableStateOf(false) }
+    var videoHeight by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var toastText by remember { mutableStateOf<String?>(null) }
     var interactionTick by remember { mutableLongStateOf(0L) }
 
-    val exoPlayer = remember(url, headers, subtitleUrl) {
-        val dataSourceFactory = DefaultHttpDataSource.Factory()
+    val exoPlayer = remember(url, headers) {
+        val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
             .setUserAgent("MugenWatch/1.0")
             .setDefaultRequestProperties(headers)
+        val dataSourceFactory = androidx.media3.datasource.DefaultDataSource.Factory(context, httpFactory)
 
+        fun buildMediaSource(subUrl: String?, subLabel: String): androidx.media3.exoplayer.source.MediaSource {
+            val mediaItemBuilder = MediaItem.Builder().setUri(Uri.parse(url))
+            if (!subUrl.isNullOrBlank()) {
+                val lower = (subUrl + " " + subLabel).lowercase()
+                val subType = when {
+                    lower.contains(".srt") -> MimeTypes.APPLICATION_SUBRIP
+                    lower.contains(".ass") || lower.contains(".ssa") -> MimeTypes.TEXT_SSA
+                    lower.contains(".ttml") || lower.contains(".xml") -> MimeTypes.APPLICATION_TTML
+                    else -> MimeTypes.TEXT_VTT
+                }
+                mediaItemBuilder.setSubtitleConfigurations(
+                    listOf(
+                        MediaItem.SubtitleConfiguration.Builder(Uri.parse(subUrl))
+                            .setMimeType(subType)
+                            .setLanguage("en")
+                            .setLabel(subLabel)
+                            .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                            .build()
+                    )
+                )
+            }
+            val mediaItem = mediaItemBuilder.build()
+            return if (url.contains(".m3u8", ignoreCase = true)) {
+                HlsMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem)
+            } else {
+                ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem)
+            }
+        }
+
+        ExoPlayer.Builder(context).build().apply {
+            trackSelectionParameters = trackSelectionParameters.buildUpon()
+                .setPreferredTextLanguage("en")
+                .setSelectUndeterminedTextLanguage(true)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, subtitleUrl.isNullOrBlank())
+                .build()
+            setMediaSource(buildMediaSource(subtitleUrl, subtitleLabel))
+            if (initialPositionMs > 0L) seekTo(initialPositionMs)
+            prepare()
+            playWhenReady = true
+        }
+    }
+
+    // Apply subtitle changes without recreating the player (preserve position)
+    var lastAppliedSubtitle by remember(url, headers) { mutableStateOf(subtitleUrl to subtitleLabel) }
+    LaunchedEffect(subtitleUrl, subtitleLabel) {
+        if (lastAppliedSubtitle == (subtitleUrl to subtitleLabel)) return@LaunchedEffect
+        lastAppliedSubtitle = subtitleUrl to subtitleLabel
+        val wasPlaying = exoPlayer.isPlaying || exoPlayer.playWhenReady
+        val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setUserAgent("MugenWatch/1.0")
+            .setDefaultRequestProperties(headers)
+        val dataSourceFactory = androidx.media3.datasource.DefaultDataSource.Factory(context, httpFactory)
         val mediaItemBuilder = MediaItem.Builder().setUri(Uri.parse(url))
         if (!subtitleUrl.isNullOrBlank()) {
+            val lower = (subtitleUrl + " " + subtitleLabel).lowercase()
             val subType = when {
-                subtitleUrl.contains(".vtt", ignoreCase = true) -> MimeTypes.TEXT_VTT
-                subtitleUrl.contains(".srt", ignoreCase = true) -> MimeTypes.APPLICATION_SUBRIP
+                lower.contains(".srt") -> MimeTypes.APPLICATION_SUBRIP
+                lower.contains(".ass") || lower.contains(".ssa") -> MimeTypes.TEXT_SSA
+                lower.contains(".ttml") || lower.contains(".xml") -> MimeTypes.APPLICATION_TTML
                 else -> MimeTypes.TEXT_VTT
             }
             mediaItemBuilder.setSubtitleConfigurations(
@@ -320,13 +384,14 @@ fun Md3VideoPlayer(
         } else {
             ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem)
         }
-
-        ExoPlayer.Builder(context).build().apply {
-            setMediaSource(mediaSource)
-            if (initialPositionMs > 0L) seekTo(initialPositionMs)
-            prepare()
-            playWhenReady = true
-        }
+        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+            .setPreferredTextLanguage("en")
+            .setSelectUndeterminedTextLanguage(true)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, subtitleUrl.isNullOrBlank())
+            .build()
+        exoPlayer.setMediaSource(mediaSource, pos)
+        exoPlayer.prepare()
+        exoPlayer.playWhenReady = wasPlaying
     }
 
     DisposableEffect(exoPlayer) {
@@ -345,6 +410,10 @@ fun Md3VideoPlayer(
 
             override fun onPlayerError(error: PlaybackException) {
                 onError()
+            }
+
+            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                videoHeight = videoSize.height
             }
         }
         exoPlayer.addListener(listener)
@@ -395,8 +464,8 @@ fun Md3VideoPlayer(
     }
 
     // Auto-hide controls after 3s
-    LaunchedEffect(controlsVisible, interactionTick, isPlaying, showSettings) {
-        if (controlsVisible && isPlaying && !showSettings) {
+    LaunchedEffect(controlsVisible, interactionTick, isPlaying, showSpeedMenu, showCcMenu) {
+        if (controlsVisible && isPlaying && !showSpeedMenu && !showCcMenu) {
             delay(3000)
             controlsVisible = false
         }
@@ -484,17 +553,40 @@ fun Md3VideoPlayer(
             modifier = Modifier.fillMaxSize()
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
-                // Top gradient overlay (in fullscreen shows title + episode)
+                // Top gradient overlay (fullscreen: minimize + title + resolution badge)
                 if (isFullscreen) {
-                    Column(
+                    Row(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .fillMaxWidth()
-                            .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.8f), Color.Transparent)))
-                            .padding(horizontal = 20.dp, vertical = 14.dp)
+                            .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.82f), Color.Transparent)))
+                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(animeTitle, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("Episode $episode", color = colors.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        IconButton(onClick = { onMinimize(); interactionTick++ }, modifier = Modifier.size(38.dp)) {
+                            Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Minimize", tint = Color.White, modifier = Modifier.size(28.dp))
+                        }
+                        Column(modifier = Modifier.weight(1f).padding(horizontal = 6.dp)) {
+                            Text(animeTitle, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Episode $episode", color = colors.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        val resLabel = when {
+                            videoHeight >= 2000 -> "4K"
+                            videoHeight >= 1400 -> "1440p"
+                            videoHeight >= 1000 -> "1080p"
+                            videoHeight >= 700 -> "720p"
+                            videoHeight >= 500 -> "480p"
+                            videoHeight > 0 -> "${videoHeight}p"
+                            else -> "AUTO"
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color.White.copy(alpha = 0.14f))
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text(resLabel, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
 
@@ -605,6 +697,26 @@ fun Md3VideoPlayer(
                         }
 
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            // Resolution badge (dynamic, from actual video)
+                            val resLabel = when {
+                                videoHeight >= 2000 -> "4K"
+                                videoHeight >= 1400 -> "1440p"
+                                videoHeight >= 1000 -> "1080p"
+                                videoHeight >= 700 -> "720p"
+                                videoHeight >= 500 -> "480p"
+                                videoHeight > 0 -> "${videoHeight}p"
+                                else -> "AUTO"
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .padding(end = 2.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color.White.copy(alpha = 0.12f))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(resLabel, color = Color.White.copy(alpha = 0.85f), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            }
+
                             // Autonext toggle
                             IconButton(
                                 onClick = {
@@ -622,23 +734,75 @@ fun Md3VideoPlayer(
                                 )
                             }
 
-                            // Settings menu (Speed + Server)
+                            // CC / Subtitle menu
                             Box {
                                 IconButton(
-                                    onClick = { showSettings = true; interactionTick++ },
+                                    onClick = { showCcMenu = true; interactionTick++ },
                                     modifier = Modifier.size(38.dp)
                                 ) {
-                                    Icon(Icons.Filled.Settings, contentDescription = "Settings", tint = Color.White.copy(alpha = 0.75f), modifier = Modifier.size(20.dp))
+                                    Icon(
+                                        Icons.Filled.ClosedCaption,
+                                        contentDescription = "Subtitles",
+                                        tint = if (subtitleMode != "OFF") colors.primary else Color.White.copy(alpha = 0.75f),
+                                        modifier = Modifier.size(20.dp)
+                                    )
                                 }
                                 DropdownMenu(
-                                    expanded = showSettings,
-                                    onDismissRequest = { showSettings = false },
+                                    expanded = showCcMenu,
+                                    onDismissRequest = { showCcMenu = false },
+                                    modifier = Modifier.background(colors.surfaceContainerHigh)
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("SUBTITLE", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = colors.onSurfaceVariant) },
+                                        onClick = {}, enabled = false
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Off", fontWeight = if (subtitleMode == "OFF") FontWeight.Bold else FontWeight.Normal, color = if (subtitleMode == "OFF") colors.primary else colors.onSurface) },
+                                        onClick = { onSelectSubtitle(null); showCcMenu = false }
+                                    )
+                                    subtitleTracks.forEach { track ->
+                                        val selected = subtitleMode == "BUILTIN" && subtitleUrl == track.url
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    track.label ?: track.lang ?: "Subtitle",
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                                    color = if (selected) colors.primary else colors.onSurface
+                                                )
+                                            },
+                                            onClick = { onSelectSubtitle(track.url); showCcMenu = false }
+                                        )
+                                    }
+                                    if (!customSubtitleUrl.isNullOrBlank()) {
+                                        val selected = subtitleMode == "CUSTOM"
+                                        DropdownMenuItem(
+                                            text = { Text("Custom: ${subtitleLabel}", fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, color = if (selected) colors.primary else colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                            onClick = { onSelectSubtitle(customSubtitleUrl); showCcMenu = false }
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text("Custom URL / File…", color = colors.onSurface) },
+                                        onClick = { showCcMenu = false; onSelectCustomSubtitle() }
+                                    )
+                                }
+                            }
+
+                            // Speed menu
+                            Box {
+                                IconButton(
+                                    onClick = { showSpeedMenu = true; interactionTick++ },
+                                    modifier = Modifier.size(38.dp)
+                                ) {
+                                    Icon(Icons.Filled.Speed, contentDescription = "Speed", tint = Color.White.copy(alpha = 0.75f), modifier = Modifier.size(20.dp))
+                                }
+                                DropdownMenu(
+                                    expanded = showSpeedMenu,
+                                    onDismissRequest = { showSpeedMenu = false },
                                     modifier = Modifier.background(colors.surfaceContainerHigh)
                                 ) {
                                     DropdownMenuItem(
                                         text = { Text("SPEED (${speed}x)", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = colors.onSurfaceVariant) },
-                                        onClick = {},
-                                        enabled = false
+                                        onClick = {}, enabled = false
                                     )
                                     listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).forEach { sp ->
                                         DropdownMenuItem(
@@ -652,32 +816,9 @@ fun Md3VideoPlayer(
                                             onClick = {
                                                 speed = sp
                                                 exoPlayer.setPlaybackSpeed(sp)
-                                                showSettings = false
+                                                showSpeedMenu = false
                                             }
                                         )
-                                    }
-                                    if (servers.isNotEmpty()) {
-                                        DropdownMenuItem(
-                                            text = { Text("SERVERS", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = colors.onSurfaceVariant) },
-                                            onClick = {},
-                                            enabled = false
-                                        )
-                                        servers.forEach { srv ->
-                                            val sel = srv.id == selectedServer?.id
-                                            DropdownMenuItem(
-                                                text = {
-                                                    Text(
-                                                        "${srv.name} (${srv.kind}${srv.quality?.let { " • $it" } ?: ""})",
-                                                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
-                                                        color = if (sel) colors.primary else colors.onSurface
-                                                    )
-                                                },
-                                                onClick = {
-                                                    onSelectServer(srv)
-                                                    showSettings = false
-                                                }
-                                            )
-                                        }
                                     }
                                 }
                             }
