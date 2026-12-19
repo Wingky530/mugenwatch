@@ -278,6 +278,8 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
     private val discordImageUploader = DiscordImageUploader()
     private var lastPresenceKey: String? = null
     private val discordImageCache = mutableMapOf<String, String>()
+    private val _rpcStatus = MutableStateFlow<String?>(null)
+    val rpcStatus: StateFlow<String?> = _rpcStatus.asStateFlow()
 
     private val _user = MutableStateFlow<UserDto?>(null)
     val user: StateFlow<UserDto?> = _user.asStateFlow()
@@ -312,10 +314,13 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch { store.discordRpcEnabled.collect { _discordRpcEnabled.value = it } }
         viewModelScope.launch {
             store.discordToken.collect { token ->
-                _discordToken.value = token
+                val clean = token?.trim()?.takeIf { it.isNotBlank() }
+                if (clean == _discordToken.value && (clean == null) == (discordRpc == null)) return@collect
+                _discordToken.value = clean
                 discordRpc?.clearCachedToken()
-                discordRpc = if (token.isNullOrBlank()) null
-                else DiscordRpc(token, getApplication<android.app.Application>().cacheDir) {
+                discordRpc = if (clean == null) null
+                else DiscordRpc(clean, getApplication<android.app.Application>().cacheDir) {
+                    _rpcStatus.value = "Session RPC invalid, perlu connect ulang"
                     _discordRpcEnabled.value = false
                     viewModelScope.launch { store.setDiscordRpcEnabled(false) }
                 }
@@ -620,16 +625,58 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun setDiscordToken(token: String?) {
-        viewModelScope.launch { store.setDiscordToken(token) }
+        val clean = token?.trim()?.takeIf { it.isNotBlank() }
+        _discordToken.value = clean
+        discordRpc?.clearCachedToken()
+        discordRpc = if (clean == null) null
+        else DiscordRpc(clean, getApplication<android.app.Application>().cacheDir) {
+            _rpcStatus.value = "Session RPC invalid, perlu connect ulang"
+            _discordRpcEnabled.value = false
+            viewModelScope.launch { store.setDiscordRpcEnabled(false) }
+        }
+        _rpcStatus.value = if (clean != null) "Token tersimpan" else null
+        viewModelScope.launch { store.setDiscordToken(clean) }
     }
 
     fun setDiscordRpcEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            store.setDiscordRpcEnabled(enabled)
-            if (!enabled) {
-                discordRpc?.clear()
+        _discordRpcEnabled.value = enabled
+        if (!enabled) {
+            viewModelScope.launch {
+                runCatching { discordRpc?.clear() }
                 lastPresenceKey = null
+                _rpcStatus.value = "RPC dimatikan"
             }
+        } else {
+            _rpcStatus.value = "RPC aktif"
+        }
+        viewModelScope.launch { store.setDiscordRpcEnabled(enabled) }
+    }
+
+    fun testDiscordPresence() {
+        val rpc = discordRpc
+        if (rpc == null || _discordToken.value.isNullOrBlank()) {
+            _rpcStatus.value = "Belum connect Discord"
+            return
+        }
+        viewModelScope.launch {
+            _rpcStatus.value = "Mengirim test RPC…"
+            val ok = rpc.newActivity(
+                DiscordRpc.Activity(
+                    applicationId = DiscordRpc.APPLICATION_ID,
+                    name = "MugenWatch",
+                    platform = "android",
+                    type = 3,
+                    details = "Testing Rich Presence",
+                    state = "MugenWatch",
+                    assets = DiscordRpc.Activity.Assets(
+                        largeImage = DiscordRpc.PLAY_IMG,
+                        largeText = "MugenWatch",
+                        smallImage = DiscordRpc.PLAY_IMG,
+                        smallText = "MugenWatch"
+                    )
+                )
+            )
+            _rpcStatus.value = if (ok) "Test RPC terkirim (cek Discord)" else "Test RPC gagal (token/scope ditolak)"
         }
     }
 

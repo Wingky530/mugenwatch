@@ -171,10 +171,8 @@ fun MugenWatchApp(vm: MugenWatchViewModel) {
             }
 
             composable("auth/discord") {
-                AuthWebViewScreen(
+                DiscordLoginScreen(
                     vm = vm,
-                    authPath = "/api/auth/discord",
-                    title = "Login with Discord",
                     onDone = { navController.popBackStack() }
                 )
             }

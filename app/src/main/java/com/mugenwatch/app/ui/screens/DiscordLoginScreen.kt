@@ -24,8 +24,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -52,6 +54,17 @@ fun DiscordLoginScreen(
     val colors = CerydraTheme.colors
     val status = remember { mutableStateOf("Membuka Discord…") }
     val rpcToken = remember { mutableStateOf<String?>(null) }
+    val showManualFinish = remember { mutableStateOf(false) }
+
+    LaunchedEffect(status.value) {
+        if (status.value.contains("Menghubungkan")) {
+            delay(20_000)
+            if (status.value.contains("Menghubungkan")) {
+                status.value = "OAuth cerydra lambat — bisa tekan 'Selesai manual'"
+                showManualFinish.value = true
+            }
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize().background(colors.background)) {
         Row(
@@ -74,10 +87,11 @@ fun DiscordLoginScreen(
                         webViewClient = object : WebViewClient() {
                             @Deprecated("Deprecated in Java")
                             override fun shouldOverrideUrlLoading(webView: WebView, url: String): Boolean {
-                                webView.stopLoading()
                                 if (url.endsWith("/app") || url.startsWith("https://discord.com/app")) {
+                                    webView.stopLoading()
                                     status.value = "Mengambil token…"
                                     webView.loadUrl(JS_SNIPPET)
+                                    return true
                                 }
                                 return false
                             }
@@ -136,7 +150,7 @@ fun DiscordLoginScreen(
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(status.value, color = Color.White, fontSize = 12.sp)
                 }
-            } else if (status.value.contains("Gagal")) {
+            } else if (status.value.contains("Gagal") || showManualFinish.value) {
                 Column(
                     modifier = Modifier.align(Alignment.Center)
                         .background(Color.Black.copy(alpha = 0.75f), androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
@@ -144,8 +158,19 @@ fun DiscordLoginScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(status.value, color = Color.White, fontSize = 12.sp)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    if (showManualFinish.value) {
+                        TextButton(onClick = {
+                            val cm = android.webkit.CookieManager.getInstance()
+                            vm.api.cookieJar.syncFromWebView(ApiConfig.BASE_URL, cm.getCookie(ApiConfig.BASE_URL))
+                            vm.refreshUser()
+                            onDone()
+                        }) {
+                            Text("Selesai manual", color = colors.primary, fontWeight = FontWeight.Bold)
+                        }
+                    }
                     TextButton(onClick = onDone) {
-                        Text("Kembali", color = colors.primary, fontWeight = FontWeight.Bold)
+                        Text("Kembali", color = colors.onSurfaceVariant)
                     }
                 }
             }
