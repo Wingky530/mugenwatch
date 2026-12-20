@@ -4,7 +4,6 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.mugenwatch.app.data.ApiResult
-import com.mugenwatch.app.data.DiscordImageUploader
 import com.mugenwatch.app.data.DiscordRpc
 import com.mugenwatch.app.data.GenreBentoUi
 import com.mugenwatch.app.data.GenresData
@@ -275,9 +274,7 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
     private val _discordRpcEnabled = MutableStateFlow(false)
     val discordRpcEnabled: StateFlow<Boolean> = _discordRpcEnabled.asStateFlow()
     private var discordRpc: DiscordRpc? = null
-    private val discordImageUploader = DiscordImageUploader()
     private var lastPresenceKey: String? = null
-    private val discordImageCache = mutableMapOf<String, String>()
     private val _rpcStatus = MutableStateFlow<String?>(null)
     val rpcStatus: StateFlow<String?> = _rpcStatus.asStateFlow()
     private val _rpcDebugInfo = MutableStateFlow(DiscordRpc.RpcDebugInfo())
@@ -907,24 +904,15 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             try {
                 if (gen != rpcSessionGeneration || rpcSuppressedByDebug) return@launch
-                val largeImage = withContext(Dispatchers.IO) {
-                    val candidate = effectivePoster
-                    candidate?.let { url ->
-                        discordImageCache[url] ?: runCatching {
-                            java.net.URL(url).openStream().use { it.readBytes() }
-                        }.getOrNull()?.let { bytes ->
-                            discordImageUploader.upload(bytes)
-                        }?.also { uploaded -> discordImageCache[url] = uploaded }
-                    }
-                }
-                if (gen != rpcSessionGeneration || rpcSuppressedByDebug) return@launch
+                // Use the AniList cover URL directly (same source as the debug test buttons).
+                // Do NOT upload to tmpfiles.org / DiscordImageUploader here; that host can delete
+                // files or be blocked by Discord's proxy, leaving large_image unresolvable.
                 val start = if (isPlaying) System.currentTimeMillis() - positionMs.coerceAtLeast(0L) else null
                 val end = if (isPlaying && durationMs > 0) (start ?: 0L) + durationMs else null
                 val activity = buildRpcActivity(
                     title = title,
                     episode = episode,
                     posterUrl = effectivePoster,
-                    largeImageOverride = largeImage,
                     isPlaying = isPlaying,
                     start = start,
                     end = end

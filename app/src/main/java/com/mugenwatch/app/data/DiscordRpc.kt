@@ -569,27 +569,3 @@ class DiscordRpc(
         const val PAUSE_IMG = "https://raw.githubusercontent.com/Wingky530/mugenwatch/main/docs/assets/mugenwatch-rpc-pause.png"
     }
 }
-
-/** Upload an image to a public host so Discord can render it as an asset. */
-class DiscordImageUploader {
-    private val client = OkHttpClient()
-
-    suspend fun upload(bytes: ByteArray): String? {
-        return try {
-            val body = okhttp3.MultipartBody.Builder().setType(okhttp3.MultipartBody.FORM)
-                .addFormDataPart("file", "image.png", bytes.toRequestBody("image/*".toMediaType()))
-                .build()
-            val req = Request.Builder().url("https://tmpfiles.org/api/v1/upload").post(body).build()
-            val res = client.newCall(req).execute()
-            val text = res.body?.string().orEmpty()
-            Json.decodeFromString<UploadResponse>(text).data?.url?.replace("org/", "org/dl/")
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    @Serializable
-    private data class UploadResponse(val status: String? = null, val data: UploadData? = null)
-    @Serializable
-    private data class UploadData(val url: String? = null)
-}
