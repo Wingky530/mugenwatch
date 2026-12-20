@@ -642,6 +642,8 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
                 store.setDiscordRpcEnabled(true)
             }
         }
+    }
+
     fun setDiscordRpcEnabled(enabled: Boolean) {
         _discordRpcEnabled.value = enabled
         if (!enabled) {
