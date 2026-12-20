@@ -298,8 +298,9 @@ class DiscordRpc(
                 var buttonsFallbackNote: String? = null
                 var post = postSession(auth, resolvedActivity)
                 Log.d("DiscordRpc", "headless-sessions ${post.first} ${truncateDebug(post.second)}")
-                if (buttonsIncluded && post.first !in 200..299 && post.first != 401) {
+                if (buttonsIncluded && post.first in setOf(400, 422)) {
                     // The endpoint may reject the buttons field; retry once without it instead of failing.
+                    // Do not retry 429/5xx: that would double traffic while Discord is throttling/failing.
                     val firstCode = post.first
                     val firstBody = truncateDebug(post.second)
                     buttonsFallbackNote = "buttons rejected ($firstCode $firstBody); retried without buttons"

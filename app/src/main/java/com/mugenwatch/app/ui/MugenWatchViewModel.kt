@@ -303,7 +303,7 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
     private var lastWatchPresence: WatchPresence? = null
     private var rpcResendJob: kotlinx.coroutines.Job? = null
     private var rpcHiddenForPause = false
-    private var rpcSettingsLocalUpdate: RpcSettings? = null
+    private var rpcSettingsLoaded = false
 
     private val _user = MutableStateFlow<UserDto?>(null)
     val user: StateFlow<UserDto?> = _user.asStateFlow()
@@ -337,13 +337,10 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch { store.incognito.collect { _incognito.value = it } }
         viewModelScope.launch { store.discordRpcEnabled.collect { _discordRpcEnabled.value = it } }
         viewModelScope.launch {
-            store.rpcSettings.collect { persisted ->
-                // Ignore the stale DataStore emission that can arrive just after a local toggle.
-                val pending = rpcSettingsLocalUpdate
-                if (pending != null && persisted != pending) return@collect
-                rpcSettingsLocalUpdate = null
-                _rpcSettings.value = persisted
-            }
+            // Load once; this app is the only writer, so later DataStore emissions are echoes of
+            // our own writes and would race with the in-memory toggles.
+            _rpcSettings.value = runCatching { store.rpcSettings.first() }.getOrDefault(_rpcSettings.value)
+            rpcSettingsLoaded = true
         }
         viewModelScope.launch {
             store.discordToken.collect { token ->
@@ -655,9 +652,28 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
     private fun bindDiscordRpc(token: String?) {
         val clean = token?.trim()?.takeIf { it.isNotBlank() }
         _discordToken.value = clean
+        val app = getApplication<android.app.Application>()
+        val durableDir = app.filesDir
+        // Older builds kept the OAuth/session tokens in cacheDir; move them to durable storage.
+        runCatching {
+            listOf("discord_access.txt", DiscordRpc.SESSION_TOKENS_FILE).forEach { name ->
+                val oldFile = app.cacheDir.resolve(name)
+                val newFile = durableDir.resolve(name)
+                if (!oldFile.exists()) return@forEach
+                if (name == DiscordRpc.SESSION_TOKENS_FILE) {
+                    val merged = (newFile.takeIf { it.exists() }?.readLines().orEmpty() + oldFile.readLines())
+                        .map { it.trim() }
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                    if (merged.isEmpty()) newFile.delete() else newFile.writeText(merged.joinToString("\n"))
+                } else if (!newFile.exists()) {
+                    oldFile.copyTo(newFile, overwrite = false)
+                }
+            }
+        }
         discordRpc?.clearCachedToken()
         discordRpc = if (clean == null) null
-        else DiscordRpc(clean, getApplication<android.app.Application>().cacheDir) {
+        else DiscordRpc(clean, durableDir) {
             _rpcStatus.value = "Session RPC invalid, perlu connect ulang"
             _discordRpcEnabled.value = false
             viewModelScope.launch { store.setDiscordRpcEnabled(false) }
@@ -1009,7 +1025,10 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
         val gen = rpcSessionGeneration
         viewModelScope.launch {
             try {
-                if (gen != rpcSessionGeneration || rpcSuppressedByDebug) return@launch
+                if (gen != rpcSessionGeneration || rpcSuppressedByDebug) {
+                    if (lastPresenceKey == key) lastPresenceKey = null
+                    return@launch
+                }
                 // Use the AniList cover URL directly (same source as the debug test buttons).
                 // Do NOT upload to tmpfiles.org / DiscordImageUploader here; that host can delete
                 // files or be blocked by Discord's proxy, leaving large_image unresolvable.
@@ -1023,9 +1042,15 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
                     start = start,
                     end = end
                 )
-                withContext(Dispatchers.IO) {
-                    if (gen != rpcSessionGeneration || rpcSuppressedByDebug) return@withContext
-                    rpc.newActivity(activity, expectedGeneration = gen, source = "watch")
+                val result = withContext(Dispatchers.IO) {
+                    if (gen != rpcSessionGeneration || rpcSuppressedByDebug) null
+                    else rpc.newActivity(activity, expectedGeneration = gen, source = "watch")
+                }
+                val error = result?.error
+                val skippedAsStale = result == null || error?.contains("stale", ignoreCase = true) == true
+                if (skippedAsStale && lastPresenceKey == key) {
+                    // Allow the next player tick to retry instead of being blocked by the key.
+                    lastPresenceKey = null
                 }
             } catch (_: Exception) {
                 // RPC must never crash playback
@@ -1038,11 +1063,17 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun updateRpcSettings(transform: (RpcSettings) -> RpcSettings) {
-        val updated = transform(_rpcSettings.value)
-        if (updated == _rpcSettings.value) return
-        rpcSettingsLocalUpdate = updated
+        if (!rpcSettingsLoaded) return
+        val previous = _rpcSettings.value
+        val updated = transform(previous)
+        if (updated == previous) return
         _rpcSettings.value = updated
-        viewModelScope.launch { store.setRpcSettings(updated) }
+        viewModelScope.launch {
+            runCatching { store.setRpcSettings(updated) }.onFailure {
+                // Only roll back if no newer toggle replaced this value.
+                if (_rpcSettings.value == updated) _rpcSettings.value = previous
+            }
+        }
         scheduleRpcResend()
     }
 
