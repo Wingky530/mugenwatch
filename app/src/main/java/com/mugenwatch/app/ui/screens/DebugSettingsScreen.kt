@@ -180,7 +180,7 @@ private fun DebugAction(label: String, primary: Boolean = false, onClick: () -> 
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
         colors = ButtonDefaults.buttonColors(
-            containerColor = if (primary) colors.primary else colors.surfaceVariant,
+            containerColor = if (primary) colors.primary else colors.surfaceContainerHighest,
             contentColor = Color.White
         ),
         shape = RoundedCornerShape(10.dp)

@@ -705,7 +705,7 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
             _rpcStatus.value = "Belum connect Discord"
             return
         }
-        val poster = lastDiscordPosterUrl ?: _watch.value.meta?.poster
+        val poster = lastDiscordPosterUrl ?: _detail.value.media?.poster
         if (poster.isNullOrBlank()) {
             _rpcStatus.value = "Belum ada poster saat ini. Putar anime dulu."
             return
