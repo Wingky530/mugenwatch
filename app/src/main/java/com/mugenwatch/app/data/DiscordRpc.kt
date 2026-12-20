@@ -1,12 +1,18 @@
 package com.mugenwatch.app.data
 
+import android.util.Log
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -42,6 +48,8 @@ class DiscordRpc(
     private val tokenManager = TokenManager(this.authToken, filesDir, onUnauthorized)
     private var activityToken: String? = null
     private val json = Json { ignoreUnknownKeys = true; isLenient = true; explicitNulls = false }
+    private val resolvedImageCache = mutableMapOf<String, String>()
+    private val imageCacheMutex = Mutex()
 
     suspend fun getUserDetails(): JsonObject? {
         val req = Request.Builder()
@@ -59,36 +67,94 @@ class DiscordRpc(
 
     data class RpcResult(val ok: Boolean, val error: String? = null)
 
+    private suspend fun resolveImage(url: String): String? {
+        val clean = url.trim()
+        if (clean.isBlank()) return null
+        if (clean.startsWith("mp:")) return clean
+        imageCacheMutex.withLock {
+            resolvedImageCache[clean]?.let { return it }
+        }
+        val resolved = withContext(Dispatchers.IO) {
+            try {
+                val bodyJson = buildJsonObject {
+                    put("urls", buildJsonArray { add(clean) })
+                }
+                val req = Request.Builder()
+                    .url("https://discord.com/api/v9/applications/$APPLICATION_ID/external-assets")
+                    .header("Authorization", authToken)
+                    .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
+                    .build()
+                client.newCall(req).execute().use { res ->
+                    val body = res.body?.string().orEmpty()
+                    if (!res.isSuccessful) {
+                        Log.e("DiscordRpc", "resolveImage failed ${res.code} $body")
+                        return@withContext null
+                    }
+                    val path = json.decodeFromString<kotlinx.serialization.json.JsonArray>(body)
+                        .firstOrNull()?.jsonObject
+                        ?.get("external_asset_path")?.jsonPrimitive?.content
+                    if (path.isNullOrBlank()) {
+                        Log.e("DiscordRpc", "resolveImage missing path ${res.code} $body")
+                        null
+                    } else {
+                        "mp:$path"
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e("DiscordRpc", "resolveImage error: ${e.message}", e)
+                null
+            }
+        }
+        if (resolved != null) {
+            imageCacheMutex.withLock { resolvedImageCache[clean] = resolved }
+        }
+        return resolved
+    }
+
     suspend fun newActivity(activity: Activity?): RpcResult {
         return try {
             if (activity == null) {
                 clearSession()
                 return RpcResult(true)
             }
+            val resolvedActivity = activity.assets?.let { assets ->
+                val large = assets.largeImage?.let { resolveImage(it) }
+                val small = assets.smallImage?.let { resolveImage(it) }
+                activity.copy(
+                    assets = assets.copy(
+                        largeImage = large,
+                        smallImage = small
+                    )
+                )
+            } ?: activity
+
             val auth = tokenManager.getToken() ?: return RpcResult(false, "Token Discord tidak valid / gagal authorize")
-            val session = Session(activities = listOf(activity), token = activityToken)
+            val session = Session(activities = listOf(resolvedActivity), token = activityToken)
             val req = Request.Builder()
                 .url("https://discord.com/api/v10/users/@me/headless-sessions")
                 .header("Authorization", "Bearer $auth")
                 .post(json.encodeToString(Session.serializer(), session).toRequestBody("application/json".toMediaType()))
                 .build()
-            val res = client.newCall(req).execute()
-            val body = res.body?.string().orEmpty()
-            if (res.isSuccessful) {
-                val obj = json.decodeFromString<JsonObject>(body)
-                activityToken = obj["token"]?.jsonPrimitive?.content
-                RpcResult(true)
-            } else if (res.code == 401) {
-                tokenManager.clear()
-                onUnauthorized?.invoke()
-                RpcResult(false, "Unauthorized (401)")
-            } else {
-                val msg = runCatching {
-                    json.decodeFromString<JsonObject>(body)["message"]?.jsonPrimitive?.content
-                }.getOrNull()
-                RpcResult(false, "HTTP ${res.code}${if (!msg.isNullOrBlank()) ": $msg" else ""}")
+            client.newCall(req).execute().use { res ->
+                val body = res.body?.string().orEmpty()
+                Log.d("DiscordRpc", "headless-sessions ${res.code} $body")
+                if (res.isSuccessful) {
+                    val obj = json.decodeFromString<JsonObject>(body)
+                    activityToken = obj["token"]?.jsonPrimitive?.content
+                    RpcResult(true)
+                } else if (res.code == 401) {
+                    tokenManager.clear()
+                    onUnauthorized?.invoke()
+                    RpcResult(false, "Unauthorized (401)")
+                } else {
+                    val msg = runCatching {
+                        json.decodeFromString<JsonObject>(body)["message"]?.jsonPrimitive?.content
+                    }.getOrNull()
+                    RpcResult(false, "HTTP ${res.code}${if (!msg.isNullOrBlank()) ": $msg" else ""}")
+                }
             }
         } catch (e: Exception) {
+            Log.e("DiscordRpc", "newActivity error: ${e.message}", e)
             RpcResult(false, e.message ?: e.javaClass.simpleName)
         }
     }
