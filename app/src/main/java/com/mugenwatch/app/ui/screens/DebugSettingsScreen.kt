@@ -96,14 +96,33 @@ fun DebugSettingsScreen(
 
         item {
             DebugCard("Presence terakhir") {
+                DebugLine("lastSource", debug.lastActivitySource.ifBlank { "(none)" })
                 DebugLine("posterUrl", debug.lastPosterUrl ?: "(none)")
                 DebugLine("lastError", debug.lastError ?: "(none)")
+                DebugLine("lastNote", debug.lastNote ?: "(none)")
                 DebugLine("activeSessionTokens", debug.activeSessionTokenCount.toString())
-                Text("Activity sebelum resolve:", color = colors.onSurfaceVariant, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                DebugCode(debug.lastActivityBeforeJson.ifBlank { "(none)" })
+            }
+        }
+
+        item {
+            DebugCard("Last activity (jalur nonton)") {
+                DebugLine("posterUrl", debug.lastWatchPosterUrl ?: "(none)")
+                Text("Sebelum resolve:", color = colors.onSurfaceVariant, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                DebugCode(debug.lastWatchActivityBeforeJson.ifBlank { "(none)" })
                 Spacer(modifier = Modifier.height(8.dp))
-                Text("Activity sesudah resolve:", color = colors.onSurfaceVariant, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                DebugCode(debug.lastActivityAfterJson.ifBlank { "(none)" })
+                Text("Sesudah resolve:", color = colors.onSurfaceVariant, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                DebugCode(debug.lastWatchActivityAfterJson.ifBlank { "(none)" })
+            }
+        }
+
+        item {
+            DebugCard("Last activity (tombol test)") {
+                DebugLine("posterUrl", debug.lastTestPosterUrl ?: "(none)")
+                Text("Sebelum resolve:", color = colors.onSurfaceVariant, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                DebugCode(debug.lastTestActivityBeforeJson.ifBlank { "(none)" })
+                Spacer(modifier = Modifier.height(8.dp))
+                Text("Sesudah resolve:", color = colors.onSurfaceVariant, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                DebugCode(debug.lastTestActivityAfterJson.ifBlank { "(none)" })
             }
         }
 
