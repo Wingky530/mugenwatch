@@ -648,7 +648,7 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
         _discordRpcEnabled.value = enabled
         if (!enabled) {
             viewModelScope.launch {
-                runCatching { discordRpc?.clear() }
+                withContext(Dispatchers.IO) { runCatching { discordRpc?.clear() } }
                 lastPresenceKey = null
                 _rpcStatus.value = "RPC dimatikan"
             }
@@ -747,7 +747,7 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
     fun clearDiscordPresence() {
         if (lastPresenceKey == null) return
         lastPresenceKey = null
-        viewModelScope.launch { runCatching { discordRpc?.clear() } }
+        viewModelScope.launch { withContext(Dispatchers.IO) { runCatching { discordRpc?.clear() } } }
     }
 
     // ─── Search (tokenized hybrid search like SearchPage.tsx) ───────
