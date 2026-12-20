@@ -116,6 +116,7 @@ fun WatchScreen(
     }
 
     LaunchedEffect(animeId, episode, anilistId) {
+        vm.beginDiscordPlaybackSession()
         vm.loadPlayer(title, poster, anilistId, animeId, episode)
     }
 

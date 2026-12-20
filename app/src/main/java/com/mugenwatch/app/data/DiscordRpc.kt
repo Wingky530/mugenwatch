@@ -33,6 +33,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.io.encoding.Base64
 import kotlin.random.Random
+import kotlin.jvm.Volatile
 
 /**
  * Discord Rich Presence via Discord "headless sessions" (the PreMiD method).
@@ -51,7 +52,13 @@ class DiscordRpc(
     private val client = OkHttpClient()
     private val tokenManager = TokenManager(this.authToken, filesDir, onUnauthorized)
     private var activityToken: String? = null
+    private val sessionMutex = Mutex()
+    private val knownSessionTokens = linkedSetOf<String>()
+    @Volatile private var presenceGeneration: Long = 0L
     private val json = Json { ignoreUnknownKeys = true; isLenient = true; explicitNulls = false }
+
+    fun currentGeneration(): Long = presenceGeneration
+    fun bumpGeneration(): Long = ++presenceGeneration
     private val prettyJson = Json { prettyPrint = true; encodeDefaults = true; explicitNulls = false }
     private val resolvedImageCache = mutableMapOf<String, String>()
     private val imageCacheMutex = Mutex()
@@ -118,6 +125,8 @@ class DiscordRpc(
         val lastActivityAfterJson: String = "",
         val externalAssets: RpcRequestDebug? = null,
         val headlessSessions: RpcRequestDebug? = null,
+        val deleteSession: RpcRequestDebug? = null,
+        val activeSessionTokenCount: Int = 0,
         val lastError: String? = null
     )
 
@@ -175,105 +184,183 @@ class DiscordRpc(
         return resolved
     }
 
-    suspend fun newActivity(activity: Activity?): RpcResult {
-        return try {
-            if (activity == null) {
+    suspend fun newActivity(activity: Activity?, expectedGeneration: Long? = null): RpcResult {
+        return sessionMutex.withLock {
+            if (expectedGeneration != null && expectedGeneration != presenceGeneration) {
+                return@withLock RpcResult(false, "stale generation")
+            }
+            try {
+                if (activity == null) {
+                    updateDebug {
+                        it.copy(
+                            lastPosterUrl = null,
+                            lastActivityBeforeJson = "",
+                            lastActivityAfterJson = "(clear presence)",
+                            lastError = null
+                        )
+                    }
+                    return@withLock clearSessionLocked(clearAll = true)
+                }
+
+                val beforeJson = runCatching { prettyJson.encodeToString(Activity.serializer(), activity) }.getOrDefault("{}")
+                val posterUrl = activity.assets?.largeImage
                 updateDebug {
                     it.copy(
-                        lastPosterUrl = null,
-                        lastActivityBeforeJson = "",
-                        lastActivityAfterJson = "(clear presence)",
+                        lastPosterUrl = posterUrl,
+                        lastActivityBeforeJson = truncateDebug(beforeJson, 4000),
+                        lastActivityAfterJson = "",
                         lastError = null
                     )
                 }
-                clearSession()
-                return RpcResult(true)
-            }
 
-            val beforeJson = runCatching { prettyJson.encodeToString(Activity.serializer(), activity) }.getOrDefault("{}")
-            val posterUrl = activity.assets?.largeImage
-            updateDebug {
-                it.copy(
-                    lastPosterUrl = posterUrl,
-                    lastActivityBeforeJson = truncateDebug(beforeJson, 4000),
-                    lastActivityAfterJson = "",
-                    lastError = null
-                )
-            }
-
-            val resolvedActivity = activity.assets?.let { assets ->
-                val large = assets.largeImage?.let { resolveImage(it) }
-                val small = assets.smallImage?.let { resolveImage(it) }
-                activity.copy(
-                    assets = assets.copy(
-                        largeImage = large,
-                        smallImage = small
+                val resolvedActivity = activity.assets?.let { assets ->
+                    val large = assets.largeImage?.let { resolveImage(it) } ?: DEFAULT_IMG
+                    val small = assets.smallImage?.let { resolveImage(it) } // null if resolve fails
+                    activity.copy(
+                        assets = assets.copy(
+                            largeImage = large,
+                            smallImage = small
+                        )
                     )
-                )
-            } ?: activity
-            val afterJson = runCatching { prettyJson.encodeToString(Activity.serializer(), resolvedActivity) }.getOrDefault("{}")
-            updateDebug { it.copy(lastActivityAfterJson = truncateDebug(afterJson, 4000)) }
+                } ?: activity
+                val afterJson = runCatching { prettyJson.encodeToString(Activity.serializer(), resolvedActivity) }.getOrDefault("{}")
+                updateDebug { it.copy(lastActivityAfterJson = truncateDebug(afterJson, 4000)) }
 
-            val auth = tokenManager.getToken() ?: run {
-                val err = "Token Discord tidak valid / gagal authorize"
-                updateDebug { it.copy(lastError = err) }
-                return RpcResult(false, err)
-            }
-            val session = Session(activities = listOf(resolvedActivity), token = activityToken)
-            val req = Request.Builder()
-                .url("https://discord.com/api/v10/users/@me/headless-sessions")
-                .header("Authorization", "Bearer $auth")
-                .post(json.encodeToString(Session.serializer(), session).toRequestBody("application/json".toMediaType()))
-                .build()
-            client.newCall(req).execute().use { res ->
-                val body = res.body?.string().orEmpty()
-                val reqDebug = RpcRequestDebug(code = res.code, body = truncateDebug(body))
-                Log.d("DiscordRpc", "headless-sessions ${res.code} ${truncateDebug(body)}")
-                if (res.isSuccessful) {
-                    val obj = json.decodeFromString<JsonObject>(body)
-                    activityToken = obj["token"]?.jsonPrimitive?.content
-                    updateDebug { it.copy(headlessSessions = reqDebug, lastError = null) }
-                    RpcResult(true)
-                } else if (res.code == 401) {
-                    tokenManager.clear()
-                    onUnauthorized?.invoke()
-                    val err = "Unauthorized (401)"
-                    updateDebug { it.copy(headlessSessions = reqDebug.copy(error = err), lastError = err) }
-                    RpcResult(false, err)
-                } else {
-                    val msg = runCatching {
-                        json.decodeFromString<JsonObject>(body)["message"]?.jsonPrimitive?.content
-                    }.getOrNull()
-                    val err = "HTTP ${res.code}${if (!msg.isNullOrBlank()) ": $msg" else ""}"
-                    updateDebug { it.copy(headlessSessions = reqDebug.copy(error = err), lastError = err) }
-                    RpcResult(false, err)
+                val auth = tokenManager.getToken() ?: run {
+                    val err = "Token Discord tidak valid / gagal authorize"
+                    updateDebug { it.copy(lastError = err) }
+                    return@withLock RpcResult(false, err)
                 }
+                val session = Session(activities = listOf(resolvedActivity), token = activityToken)
+                val req = Request.Builder()
+                    .url("https://discord.com/api/v10/users/@me/headless-sessions")
+                    .header("Authorization", "Bearer $auth")
+                    .post(json.encodeToString(Session.serializer(), session).toRequestBody("application/json".toMediaType()))
+                    .build()
+                client.newCall(req).execute().use { res ->
+                    val body = res.body?.string().orEmpty()
+                    val reqDebug = RpcRequestDebug(code = res.code, body = truncateDebug(body))
+                    Log.d("DiscordRpc", "headless-sessions ${res.code} ${truncateDebug(body)}")
+                    if (res.isSuccessful) {
+                        val obj = json.decodeFromString<JsonObject>(body)
+                        val newToken = obj["token"]?.jsonPrimitive?.content
+                        if (!newToken.isNullOrBlank()) {
+                            activityToken = newToken
+                            knownSessionTokens.add(newToken)
+                        }
+                        updateDebug {
+                            it.copy(
+                                headlessSessions = reqDebug,
+                                activeSessionTokenCount = knownSessionTokens.size,
+                                lastError = null
+                            )
+                        }
+                        RpcResult(true)
+                    } else if (res.code == 401) {
+                        tokenManager.clear()
+                        onUnauthorized?.invoke()
+                        val err = "Unauthorized (401)"
+                        updateDebug { it.copy(headlessSessions = reqDebug.copy(error = err), lastError = err) }
+                        RpcResult(false, err)
+                    } else {
+                        val msg = runCatching {
+                            json.decodeFromString<JsonObject>(body)["message"]?.jsonPrimitive?.content
+                        }.getOrNull()
+                        val err = "HTTP ${res.code}${if (!msg.isNullOrBlank()) ": $msg" else ""}"
+                        updateDebug { it.copy(headlessSessions = reqDebug.copy(error = err), lastError = err) }
+                        RpcResult(false, err)
+                    }
+                }
+            } catch (e: Exception) {
+                val err = e.message ?: e.javaClass.simpleName
+                updateDebug { it.copy(lastError = err, headlessSessions = RpcRequestDebug(body = "", error = err)) }
+                Log.e("DiscordRpc", "newActivity error: $err", e)
+                RpcResult(false, err)
             }
-        } catch (e: Exception) {
-            val err = e.message ?: e.javaClass.simpleName
-            updateDebug { it.copy(lastError = err, headlessSessions = RpcRequestDebug(body = "", error = err)) }
-            Log.e("DiscordRpc", "newActivity error: $err", e)
-            RpcResult(false, err)
         }
     }
 
-    private suspend fun clearSession() {
-        val token = activityToken ?: return
-        val auth = tokenManager.getToken() ?: return
-        val body = buildJsonObject { put("token", token) }
+    private suspend fun clearSessionLocked(clearAll: Boolean): RpcResult {
+        presenceGeneration++
+        val auth = tokenManager.getToken() ?: run {
+            val err = "Token Discord tidak valid / gagal authorize"
+            updateDebug { it.copy(lastError = err, deleteSession = RpcRequestDebug(body = "", error = err)) }
+            return RpcResult(false, err)
+        }
+        val tokens = if (clearAll) {
+            buildSet {
+                addAll(knownSessionTokens)
+                activityToken?.let { add(it) }
+            }.toList()
+        } else {
+            listOfNotNull(activityToken)
+        }
+        if (tokens.isEmpty()) {
+            activityToken = null
+            updateDebug { it.copy(activeSessionTokenCount = 0, deleteSession = null, lastError = null) }
+            return RpcResult(true)
+        }
+
+        var lastError: String? = null
+        var lastDebug: RpcRequestDebug? = null
+        val remaining = linkedSetOf<String>().apply { addAll(knownSessionTokens); activityToken?.let { add(it) } }
+        for (token in tokens) {
+            val result = deleteSessionToken(auth, token)
+            lastDebug = result.first
+            if (result.second) {
+                remaining.remove(token)
+                if (activityToken == token) activityToken = remaining.lastOrNull()
+            } else {
+                lastError = result.first.error ?: "delete failed"
+            }
+        }
+        knownSessionTokens.clear()
+        knownSessionTokens.addAll(remaining)
+        if (activityToken != null && activityToken !in knownSessionTokens) {
+            activityToken = remaining.lastOrNull()
+        }
+        val ok = remaining.isEmpty()
+        if (ok) activityToken = null
+        updateDebug {
+            it.copy(
+                deleteSession = lastDebug,
+                activeSessionTokenCount = knownSessionTokens.size,
+                lastError = lastError
+            )
+        }
+        return if (ok) RpcResult(true) else RpcResult(false, lastError ?: "Gagal menghapus session")
+    }
+
+    private fun deleteSessionToken(auth: String, token: String): Pair<RpcRequestDebug, Boolean> {
+        val body = buildJsonObject { put("token", token) }.toString()
         val req = Request.Builder()
             .url("https://discord.com/api/v10/users/@me/headless-sessions/delete")
             .header("Authorization", "Bearer $auth")
-            .post(body.toString().toRequestBody("application/json".toMediaType()))
+            .post(body.toRequestBody("application/json".toMediaType()))
             .build()
-        try {
-            client.newCall(req).execute().close()
-        } catch (_: Exception) {
+        return try {
+            client.newCall(req).execute().use { res ->
+                val resBody = res.body?.string().orEmpty()
+                val debug = RpcRequestDebug(
+                    code = res.code,
+                    body = truncateDebug(resBody),
+                    error = if (res.isSuccessful || res.code == 404) null else "HTTP ${res.code}"
+                )
+                Log.d("DiscordRpc", "delete-session ${res.code} ${truncateDebug(resBody)}")
+                val ok = res.isSuccessful || res.code == 404
+                if (!ok) {
+                    Log.e("DiscordRpc", "delete-session failed ${res.code} ${truncateDebug(resBody)}")
+                }
+                debug to ok
+            }
+        } catch (e: Exception) {
+            val err = e.message ?: e.javaClass.simpleName
+            Log.e("DiscordRpc", "delete-session error: $err", e)
+            RpcRequestDebug(body = "", error = err) to false
         }
-        activityToken = null
     }
 
-    suspend fun clear() = clearSession()
+    suspend fun clear(): RpcResult = sessionMutex.withLock { clearSessionLocked(clearAll = true) }
 
     fun clearCachedToken() = tokenManager.clear()
 
@@ -425,8 +512,9 @@ class DiscordRpc(
 
     companion object {
         const val APPLICATION_ID = "503557087041683458"
-        const val PLAY_IMG = "https://files.catbox.moe/7ajka9.gif"
-        const val PAUSE_IMG = "https://files.catbox.moe/8hopuj.png"
+        const val DEFAULT_IMG = "https://raw.githubusercontent.com/Wingky530/mugenwatch/main/docs/assets/mugenwatch-rpc-default.png"
+        const val PLAY_IMG = "https://raw.githubusercontent.com/Wingky530/mugenwatch/main/docs/assets/mugenwatch-rpc-play.png"
+        const val PAUSE_IMG = "https://raw.githubusercontent.com/Wingky530/mugenwatch/main/docs/assets/mugenwatch-rpc-pause.png"
     }
 }
 

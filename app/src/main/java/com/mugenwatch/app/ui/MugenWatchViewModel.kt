@@ -283,6 +283,9 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
     private val _rpcDebugInfo = MutableStateFlow(DiscordRpc.RpcDebugInfo())
     val rpcDebugInfo: StateFlow<DiscordRpc.RpcDebugInfo> = _rpcDebugInfo.asStateFlow()
     private var lastDiscordPosterUrl: String? = null
+    private var rpcSuppressedByDebug: Boolean = false
+    private var rpcSessionGeneration: Long = 0L
+    private var rpcLastPlayingState: Boolean? = null
 
     private val _user = MutableStateFlow<UserDto?>(null)
     val user: StateFlow<UserDto?> = _user.asStateFlow()
@@ -675,6 +678,7 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
             _rpcStatus.value = "Belum connect Discord"
             return
         }
+        rpcSuppressedByDebug = false
         viewModelScope.launch {
             _rpcStatus.value = "Mengirim test RPC…"
             val result = withContext(Dispatchers.IO) {
@@ -705,11 +709,8 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
             _rpcStatus.value = "Belum connect Discord"
             return
         }
-        val poster = lastDiscordPosterUrl ?: _detail.value.media?.poster
-        if (poster.isNullOrBlank()) {
-            _rpcStatus.value = "Belum ada poster saat ini. Putar anime dulu."
-            return
-        }
+        rpcSuppressedByDebug = false
+        val poster = lastDiscordPosterUrl ?: _detail.value.media?.poster ?: DiscordRpc.DEFAULT_IMG
         sendDebugPresence(rpc, poster, DiscordRpc.PLAY_IMG, "poster saat ini")
     }
 
@@ -719,6 +720,7 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
             _rpcStatus.value = "Belum connect Discord"
             return
         }
+        rpcSuppressedByDebug = false
         sendDebugPresence(
             rpc,
             "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/25.png",
@@ -733,6 +735,7 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
             _rpcStatus.value = "Belum connect Discord"
             return
         }
+        rpcSuppressedByDebug = false
         viewModelScope.launch {
             _rpcStatus.value = "Mengirim test RPC (tanpa gambar)…"
             val result = withContext(Dispatchers.IO) {
@@ -757,9 +760,12 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
             _rpcStatus.value = "Belum connect Discord"
             return
         }
+        rpcSuppressedByDebug = true
+        lastPresenceKey = null
+        lastDiscordPosterUrl = null
+        rpcSessionGeneration = rpc.bumpGeneration()
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { rpc.newActivity(null) }
-            lastPresenceKey = null
             _rpcStatus.value = if (result.ok) "Presence dibersihkan" else "Clear gagal: ${result.error ?: "unknown"}"
         }
     }
@@ -776,6 +782,9 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
             appendLine("hasToken=${d.hasToken}")
             appendLine("tokenTail=${d.tokenTail}")
             appendLine("rpcEnabled=${_discordRpcEnabled.value}")
+            appendLine("suppressedByDebug=${rpcSuppressedByDebug}")
+            appendLine("rpcSessionGeneration=${rpcSessionGeneration}")
+            appendLine("activeSessionTokenCount=${d.activeSessionTokenCount}")
             appendLine("lastPosterUrl=${redactDebug(d.lastPosterUrl)}")
             appendLine("lastError=${redactDebug(d.lastError)}")
             appendLine()
@@ -792,6 +801,10 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
             appendLine("[headless-sessions]")
             appendLine("code=${d.headlessSessions?.code} error=${redactDebug(d.headlessSessions?.error)}")
             appendLine(redactDebug(d.headlessSessions?.body).ifBlank { "(none)" })
+            appendLine()
+            appendLine("[delete-session]")
+            appendLine("code=${d.deleteSession?.code} error=${redactDebug(d.deleteSession?.error)}")
+            appendLine(redactDebug(d.deleteSession?.body).ifBlank { "(none)" })
         }.trim()
     }
 
@@ -821,6 +834,14 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     /** Push "watching" activity to Discord. Called from the player on play/state change. */
+    fun beginDiscordPlaybackSession() {
+        rpcSuppressedByDebug = false
+        lastPresenceKey = null
+        rpcLastPlayingState = null
+        val rpc = discordRpc ?: return
+        rpcSessionGeneration = rpc.bumpGeneration()
+    }
+
     fun updateDiscordPresence(
         title: String,
         episode: String,
@@ -831,14 +852,30 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
     ) {
         if (!poster.isNullOrBlank()) lastDiscordPosterUrl = poster
         if (!_discordRpcEnabled.value || discordRpc == null) return
+        if (rpcSuppressedByDebug) {
+            val resumed = isPlaying && rpcLastPlayingState != true
+            rpcLastPlayingState = isPlaying
+            if (!resumed) return
+            // New playback/user-initiated play after debug-clear: resume RPC updates.
+            rpcSuppressedByDebug = false
+            lastPresenceKey = null
+            val rpc = discordRpc ?: return
+            rpcSessionGeneration = rpc.bumpGeneration()
+        } else {
+            rpcLastPlayingState = isPlaying
+        }
         val key = listOf(title, episode, isPlaying).joinToString("|")
         if (key == lastPresenceKey && isPlaying) return
         lastPresenceKey = key
+        val rpc = discordRpc ?: return
+        val gen = rpcSessionGeneration
         viewModelScope.launch {
             try {
-                val rpc = discordRpc ?: return@launch
+                if (gen != rpcSessionGeneration || rpcSuppressedByDebug) return@launch
                 if (!isPlaying) {
-                    withContext(Dispatchers.IO) { runCatching { rpc.clear() } }
+                    withContext(Dispatchers.IO) { runCatching { rpc.newActivity(null) } }
+                    rpcSessionGeneration = rpc.currentGeneration()
+                    lastPresenceKey = null
                     return@launch
                 }
                 val largeImage = withContext(Dispatchers.IO) {
@@ -849,10 +886,11 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
                             discordImageUploader.upload(bytes)
                         }?.also { uploaded -> discordImageCache[url] = uploaded }
                     }
-                }
+                } ?: DiscordRpc.DEFAULT_IMG
                 val start = System.currentTimeMillis() - positionMs.coerceAtLeast(0L)
                 val end = if (durationMs > 0) start + durationMs else null
                 withContext(Dispatchers.IO) {
+                    if (gen != rpcSessionGeneration || rpcSuppressedByDebug) return@withContext
                     rpc.newActivity(
                         DiscordRpc.Activity(
                             applicationId = DiscordRpc.APPLICATION_ID,
@@ -862,13 +900,14 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
                             details = title.take(128),
                             state = "Episode $episode".take(128),
                             assets = DiscordRpc.Activity.Assets(
-                                largeImage = largeImage ?: DiscordRpc.PLAY_IMG,
+                                largeImage = largeImage,
                                 largeText = title.take(128),
                                 smallImage = DiscordRpc.PLAY_IMG,
                                 smallText = "MugenWatch"
                             ),
                             timestamps = DiscordRpc.Activity.Timestamps(start, end)
-                        )
+                        ),
+                        expectedGeneration = gen
                     )
                 }
             } catch (_: Exception) {
@@ -880,7 +919,8 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
     fun clearDiscordPresence() {
         if (lastPresenceKey == null) return
         lastPresenceKey = null
-        viewModelScope.launch { withContext(Dispatchers.IO) { runCatching { discordRpc?.clear() } } }
+        val rpc = discordRpc ?: return
+        viewModelScope.launch { withContext(Dispatchers.IO) { runCatching { rpc.newActivity(null) } } }
     }
 
     // ─── Search (tokenized hybrid search like SearchPage.tsx) ───────

@@ -90,6 +90,7 @@ fun DebugSettingsScreen(
                 DebugLine("hasToken", debug.hasToken.toString())
                 DebugLine("tokenTail(6)", debug.tokenTail.ifBlank { "(none)" })
                 DebugLine("rpcStatus", rpcStatus ?: "(none)")
+                DebugLine("activeSessionTokens", debug.activeSessionTokenCount.toString())
             }
         }
 
@@ -97,6 +98,7 @@ fun DebugSettingsScreen(
             DebugCard("Presence terakhir") {
                 DebugLine("posterUrl", debug.lastPosterUrl ?: "(none)")
                 DebugLine("lastError", debug.lastError ?: "(none)")
+                DebugLine("activeSessionTokens", debug.activeSessionTokenCount.toString())
                 Text("Activity sebelum resolve:", color = colors.onSurfaceVariant, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 DebugCode(debug.lastActivityBeforeJson.ifBlank { "(none)" })
                 Spacer(modifier = Modifier.height(8.dp))
@@ -118,6 +120,14 @@ fun DebugSettingsScreen(
                 DebugLine("code", debug.headlessSessions?.code?.toString() ?: "(none)")
                 DebugLine("error", debug.headlessSessions?.error ?: "(none)")
                 DebugCode(debug.headlessSessions?.body?.ifBlank { "(none)" } ?: "(none)")
+            }
+        }
+
+        item {
+            DebugCard("Request terakhir: delete-session") {
+                DebugLine("code", debug.deleteSession?.code?.toString() ?: "(none)")
+                DebugLine("error", debug.deleteSession?.error ?: "(none)")
+                DebugCode(debug.deleteSession?.body?.ifBlank { "(none)" } ?: "(none)")
             }
         }
 
