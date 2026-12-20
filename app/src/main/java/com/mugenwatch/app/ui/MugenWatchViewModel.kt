@@ -724,23 +724,25 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
                 }
                 val start = System.currentTimeMillis() - positionMs.coerceAtLeast(0L)
                 val end = if (durationMs > 0) start + durationMs else null
-                rpc.newActivity(
-                    DiscordRpc.Activity(
-                        applicationId = DiscordRpc.APPLICATION_ID,
-                        name = "MugenWatch",
-                        platform = "android",
-                        type = 3, // Watching
-                        details = title.take(128),
-                        state = "Episode $episode".take(128),
-                        assets = DiscordRpc.Activity.Assets(
-                            largeImage = largeImage ?: DiscordRpc.PLAY_IMG,
-                            largeText = title.take(128),
-                            smallImage = DiscordRpc.PLAY_IMG,
-                            smallText = "MugenWatch"
-                        ),
-                        timestamps = DiscordRpc.Activity.Timestamps(start, end)
+                withContext(Dispatchers.IO) {
+                    rpc.newActivity(
+                        DiscordRpc.Activity(
+                            applicationId = DiscordRpc.APPLICATION_ID,
+                            name = "MugenWatch",
+                            platform = "android",
+                            type = 3, // Watching
+                            details = title.take(128),
+                            state = "Episode $episode".take(128),
+                            assets = DiscordRpc.Activity.Assets(
+                                largeImage = largeImage ?: DiscordRpc.PLAY_IMG,
+                                largeText = title.take(128),
+                                smallImage = DiscordRpc.PLAY_IMG,
+                                smallText = "MugenWatch"
+                            ),
+                            timestamps = DiscordRpc.Activity.Timestamps(start, end)
+                        )
                     )
-                )
+                }
             } catch (_: Exception) {
                 // RPC must never crash playback
             }
