@@ -8,12 +8,17 @@ android {
     namespace = "com.mugenwatch.app"
     compileSdk = 34
 
+    val gitCommit = (System.getenv("GITHUB_SHA") ?: "local").take(7)
+    val ciBuildNumber = System.getenv("GITHUB_RUN_NUMBER") ?: "local"
+
     defaultConfig {
         applicationId = "com.mugenwatch.app"
         minSdk = 26
         targetSdk = 34
         versionCode = 1
         versionName = "0.1.0"
+        buildConfigField("String", "GIT_COMMIT", "\"$gitCommit\"")
+        buildConfigField("String", "CI_BUILD_NUMBER", "\"$ciBuildNumber\"")
     }
 
     buildTypes {
@@ -34,6 +39,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     composeOptions {

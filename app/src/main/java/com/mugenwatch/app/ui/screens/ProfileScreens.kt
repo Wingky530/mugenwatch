@@ -92,7 +92,8 @@ fun ProfileScreen(
     onOpenAbout: () -> Unit,
     onOpenDiscordLogin: () -> Unit,
     onOpenMalConnect: () -> Unit,
-    onOpenDiscordRpcLogin: () -> Unit = {}
+    onOpenDiscordRpcLogin: () -> Unit = {},
+    onOpenDebugSettings: () -> Unit = {}
 ) {
     val colors = CerydraTheme.colors
     val user by vm.user.collectAsState()
@@ -268,6 +269,15 @@ fun ProfileScreen(
                     subtitle = "App info, legal, and contact",
                     onClick = onOpenAbout
                 )
+                if (com.mugenwatch.app.BuildConfig.DEBUG) {
+                    MenuDivider()
+                    MenuRowItem(
+                        icon = Icons.Filled.Code,
+                        title = "Debug Settings",
+                        subtitle = "Diagnosa Discord RPC (debug only)",
+                        onClick = onOpenDebugSettings
+                    )
+                }
             }
         }
 

@@ -27,6 +27,7 @@ import com.mugenwatch.app.ui.components.NotchedBottomBar
 import com.mugenwatch.app.ui.screens.AboutScreen
 import com.mugenwatch.app.ui.screens.AuthWebViewScreen
 import com.mugenwatch.app.ui.screens.DetailScreen
+import com.mugenwatch.app.ui.screens.DebugSettingsScreen
 import com.mugenwatch.app.ui.screens.DiscordLoginScreen
 import com.mugenwatch.app.ui.screens.GenreScreen
 import com.mugenwatch.app.ui.screens.HistoryScreen
@@ -154,7 +155,8 @@ fun MugenWatchApp(vm: MugenWatchViewModel) {
                     onOpenAbout = { navController.navigate("about") },
                     onOpenDiscordLogin = { navController.navigate("auth/discord") },
                     onOpenMalConnect = { navController.navigate("auth/mal") },
-                    onOpenDiscordRpcLogin = { navController.navigate("auth/discord-rpc") }
+                    onOpenDiscordRpcLogin = { navController.navigate("auth/discord-rpc") },
+                    onOpenDebugSettings = { navController.navigate("debug-settings") }
                 )
             }
 
@@ -168,6 +170,16 @@ fun MugenWatchApp(vm: MugenWatchViewModel) {
 
             composable("about") {
                 AboutScreen(onBack = { navController.popBackStack() })
+            }
+
+            composable("debug-settings") {
+                if (com.mugenwatch.app.BuildConfig.DEBUG) {
+                    DebugSettingsScreen(vm = vm, onBack = { navController.popBackStack() })
+                } else {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("Not available", color = Color.White)
+                    }
+                }
             }
 
             composable("auth/discord") {
