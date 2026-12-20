@@ -33,6 +33,7 @@ class LocalStore(private val context: Context) {
     private val dailyUserIdKey = stringPreferencesKey("daily_user_id")
     private val discordTokenKey = stringPreferencesKey("discord_user_token")
     private val discordRpcEnabledKey = booleanPreferencesKey("discord_rpc_enabled")
+    private val rpcSettingsKey = stringPreferencesKey("discord_rpc_settings")
 
     val library: Flow<List<LibraryEntryDto>> = context.appDataStore.data.map { prefs ->
         readLibrary(prefs[libraryKey])
@@ -80,6 +81,12 @@ class LocalStore(private val context: Context) {
         prefs[discordRpcEnabledKey] ?: false
     }
 
+    val rpcSettings: Flow<RpcSettings> = context.appDataStore.data.map { prefs ->
+        prefs[rpcSettingsKey]?.let {
+            runCatching { json.decodeFromString<RpcSettings>(it) }.getOrNull()
+        } ?: RpcSettings()
+    }
+
     suspend fun setDiscordToken(token: String?) {
         context.appDataStore.edit { prefs ->
             if (token.isNullOrBlank()) prefs.remove(discordTokenKey) else prefs[discordTokenKey] = token
@@ -88,6 +95,10 @@ class LocalStore(private val context: Context) {
 
     suspend fun setDiscordRpcEnabled(enabled: Boolean) {
         context.appDataStore.edit { prefs -> prefs[discordRpcEnabledKey] = enabled }
+    }
+
+    suspend fun setRpcSettings(settings: RpcSettings) {
+        context.appDataStore.edit { prefs -> prefs[rpcSettingsKey] = json.encodeToString(settings) }
     }
 
     suspend fun getOrCreateDailyUserId(): String {

@@ -55,6 +55,14 @@ class DiscordRpc(
     private val sessionMutex = Mutex()
     private val knownSessionTokens = linkedSetOf<String>()
     @Volatile private var presenceGeneration: Long = 0L
+
+    private fun persistSessionTokens() {
+        runCatching {
+            val file = filesDir.resolve(SESSION_TOKENS_FILE)
+            if (knownSessionTokens.isEmpty()) file.delete()
+            else file.writeText(knownSessionTokens.joinToString("\n"))
+        }
+    }
     private val json = Json { ignoreUnknownKeys = true; isLenient = true; explicitNulls = false }
 
     fun currentGeneration(): Long = presenceGeneration
@@ -69,6 +77,17 @@ class DiscordRpc(
         )
     )
     val debugInfo: StateFlow<RpcDebugInfo> = _debugInfo.asStateFlow()
+
+    init {
+        // Restore session tokens from disk so "force disable RPC" can clean orphans from earlier runs.
+        runCatching {
+            filesDir.resolve(SESSION_TOKENS_FILE).readLines()
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .forEach { knownSessionTokens.add(it) }
+        }
+        _debugInfo.update { it.copy(activeSessionTokenCount = knownSessionTokens.size) }
+    }
 
     fun redact(text: String?): String {
         if (text.isNullOrEmpty()) return ""
@@ -135,7 +154,12 @@ class DiscordRpc(
         val deleteSession: RpcRequestDebug? = null,
         val activeSessionTokenCount: Int = 0,
         val lastError: String? = null,
-        val lastNote: String? = null
+        val lastNote: String? = null,
+        val buttonsIncluded: Boolean = false,
+        val buttonsInResponse: Boolean = false,
+        val forceClearSummary: String? = null,
+        val forceClearResults: String = "",
+        val oauthRevoke: RpcRequestDebug? = null
     )
 
     private suspend fun resolveImage(url: String): String? {
@@ -190,6 +214,19 @@ class DiscordRpc(
             imageCacheMutex.withLock { resolvedImageCache[clean] = resolved }
         }
         return resolved
+    }
+
+    /** POST a headless session and return raw (HTTP code, body). Caller holds [sessionMutex]. */
+    private fun postSession(auth: String, activity: Activity): Pair<Int, String> {
+        val session = Session(activities = listOf(activity), token = activityToken)
+        val req = Request.Builder()
+            .url("https://discord.com/api/v10/users/@me/headless-sessions")
+            .header("Authorization", "Bearer $auth")
+            .post(json.encodeToString(Session.serializer(), session).toRequestBody("application/json".toMediaType()))
+            .build()
+        return client.newCall(req).execute().use { res ->
+            res.code to (res.body?.string().orEmpty())
+        }
     }
 
     suspend fun newActivity(activity: Activity?, expectedGeneration: Long? = null, source: String = "unknown"): RpcResult {
@@ -257,71 +294,119 @@ class DiscordRpc(
                     updateDebug { it.copy(lastError = err) }
                     return@withLock RpcResult(false, err)
                 }
-                val session = Session(activities = listOf(resolvedActivity), token = activityToken)
-                val req = Request.Builder()
-                    .url("https://discord.com/api/v10/users/@me/headless-sessions")
-                    .header("Authorization", "Bearer $auth")
-                    .post(json.encodeToString(Session.serializer(), session).toRequestBody("application/json".toMediaType()))
-                    .build()
-                client.newCall(req).execute().use { res ->
-                    val body = res.body?.string().orEmpty()
-                    val reqDebug = RpcRequestDebug(code = res.code, body = truncateDebug(body))
-                    Log.d("DiscordRpc", "headless-sessions ${res.code} ${truncateDebug(body)}")
-                    if (res.isSuccessful) {
-                        val obj = json.decodeFromString<JsonObject>(body)
-                        val newToken = obj["token"]?.jsonPrimitive?.content
-                        if (expectedGeneration != null && expectedGeneration != presenceGeneration) {
-                            val note = "stale after headless-sessions response ($source, expected=$expectedGeneration, current=$presenceGeneration); deleting created session token"
-                            Log.w("DiscordRpc", note)
-                            var deleteDebug: RpcRequestDebug? = null
-                            var deleteOk = true
-                            if (!newToken.isNullOrBlank()) {
-                                val del = deleteSessionToken(auth, newToken)
-                                deleteDebug = del.first
-                                deleteOk = del.second
-                                if (!deleteOk) {
-                                    // Do not make it active; keep only as orphan for future cleanup retry.
-                                    knownSessionTokens.add(newToken)
-                                }
-                            }
-                            updateDebug {
-                                it.copy(
-                                    headlessSessions = reqDebug,
-                                    deleteSession = deleteDebug ?: it.deleteSession,
-                                    activeSessionTokenCount = knownSessionTokens.size,
-                                    lastError = if (deleteOk) note else "$note (delete failed)",
-                                    lastNote = if (deleteOk) note else "$note (delete failed)"
-                                )
-                            }
-                            return@withLock RpcResult(false, "stale generation (post-response)")
-                        }
+                var buttonsIncluded = !resolvedActivity.buttons.isNullOrEmpty()
+                var buttonsFallbackNote: String? = null
+                var post = postSession(auth, resolvedActivity)
+                Log.d("DiscordRpc", "headless-sessions ${post.first} ${truncateDebug(post.second)}")
+                if (buttonsIncluded && post.first !in 200..299 && post.first != 401) {
+                    // The endpoint may reject the buttons field; retry once without it instead of failing.
+                    val firstCode = post.first
+                    val firstBody = truncateDebug(post.second)
+                    buttonsFallbackNote = "buttons rejected ($firstCode $firstBody); retried without buttons"
+                    Log.w("DiscordRpc", buttonsFallbackNote)
+                    post = postSession(auth, resolvedActivity.copy(buttons = null))
+                    buttonsIncluded = false
+                    updateDebug { it.copy(lastNote = buttonsFallbackNote) }
+                }
+                val code = post.first
+                val body = post.second
+                val reqDebug = RpcRequestDebug(code = code, body = truncateDebug(body))
+                if (code in 200..299) {
+                    val obj = json.decodeFromString<JsonObject>(body)
+                    val newToken = obj["token"]?.jsonPrimitive?.content
+                    val responseActivities = runCatching { json.decodeFromString<Session>(body).activities }.getOrNull()
+                    val responseHasActivities = responseActivities != null
+                    val responseHasButtons = !responseActivities?.firstOrNull()?.buttons.isNullOrEmpty()
+                    if (expectedGeneration != null && expectedGeneration != presenceGeneration) {
+                        val note = "stale after headless-sessions response ($source, expected=$expectedGeneration, current=$presenceGeneration); deleting created session token"
+                        Log.w("DiscordRpc", note)
+                        var deleteDebug: RpcRequestDebug? = null
+                        var deleteOk = true
                         if (!newToken.isNullOrBlank()) {
-                            activityToken = newToken
-                            knownSessionTokens.add(newToken)
+                            val del = deleteSessionToken(auth, newToken)
+                            deleteDebug = del.first
+                            deleteOk = del.second
+                            if (!deleteOk) {
+                                // Do not make it active; keep only as orphan for future cleanup retry.
+                                knownSessionTokens.add(newToken)
+                            }
                         }
+                        persistSessionTokens()
                         updateDebug {
                             it.copy(
                                 headlessSessions = reqDebug,
+                                deleteSession = deleteDebug ?: it.deleteSession,
                                 activeSessionTokenCount = knownSessionTokens.size,
-                                lastError = null,
-                                lastNote = "activity sent ($source)"
+                                lastError = if (deleteOk) note else "$note (delete failed)",
+                                lastNote = if (deleteOk) note else "$note (delete failed)",
+                                buttonsIncluded = buttonsIncluded,
+                                buttonsInResponse = responseHasButtons
                             )
                         }
-                        RpcResult(true)
-                    } else if (res.code == 401) {
-                        tokenManager.clear()
-                        onUnauthorized?.invoke()
-                        val err = "Unauthorized (401)"
-                        updateDebug { it.copy(headlessSessions = reqDebug.copy(error = err), lastError = err) }
-                        RpcResult(false, err)
-                    } else {
-                        val msg = runCatching {
-                            json.decodeFromString<JsonObject>(body)["message"]?.jsonPrimitive?.content
-                        }.getOrNull()
-                        val err = "HTTP ${res.code}${if (!msg.isNullOrBlank()) ": $msg" else ""}"
-                        updateDebug { it.copy(headlessSessions = reqDebug.copy(error = err), lastError = err) }
-                        RpcResult(false, err)
+                        return@withLock RpcResult(false, "stale generation (post-response)")
                     }
+                    if (!newToken.isNullOrBlank()) {
+                        activityToken = newToken
+                        knownSessionTokens.add(newToken)
+                        persistSessionTokens()
+                    }
+                    var finalCode = code
+                    var finalBody = body
+                    var finalButtonsIncluded = buttonsIncluded
+                    var finalButtonsInResponse = responseHasButtons
+                    if (finalButtonsIncluded && responseHasActivities && !responseHasButtons && activityToken != null) {
+                        // The session was accepted but the buttons were not echoed back: update the
+                        // same session once without buttons instead of leaving an unsupported field.
+                        val retry = postSession(auth, resolvedActivity.copy(buttons = null))
+                        Log.w("DiscordRpc", "buttons not echoed; retry without buttons: ${retry.first} ${truncateDebug(retry.second)}")
+                        if (retry.first in 200..299) {
+                            val retryToken = runCatching {
+                                json.decodeFromString<JsonObject>(retry.second)["token"]?.jsonPrimitive?.content
+                            }.getOrNull()
+                            if (!retryToken.isNullOrBlank()) {
+                                activityToken = retryToken
+                                knownSessionTokens.add(retryToken)
+                                persistSessionTokens()
+                            }
+                            finalCode = retry.first
+                            finalBody = retry.second
+                            finalButtonsIncluded = false
+                            finalButtonsInResponse = false
+                            buttonsFallbackNote = "buttons not echoed; re-sent without buttons"
+                        } else {
+                            buttonsFallbackNote =
+                                "buttons not echoed; retry without buttons failed (${retry.first} ${truncateDebug(retry.second)})"
+                        }
+                    } else if (finalButtonsIncluded && responseHasActivities && !responseHasButtons) {
+                        buttonsFallbackNote = "buttons not echoed; no session token to retry safely"
+                    } else if (finalButtonsIncluded && !responseHasActivities) {
+                        buttonsFallbackNote = "buttons unverified (response has no activities)"
+                    }
+                    val finalReqDebug = RpcRequestDebug(code = finalCode, body = truncateDebug(finalBody))
+                    updateDebug {
+                        it.copy(
+                            headlessSessions = finalReqDebug,
+                            activeSessionTokenCount = knownSessionTokens.size,
+                            lastError = null,
+                            lastNote = buttonsFallbackNote ?: "activity sent ($source)",
+                            buttonsIncluded = finalButtonsIncluded,
+                            buttonsInResponse = finalButtonsInResponse
+                        )
+                    }
+                    RpcResult(true)
+                } else if (code == 401) {
+                    tokenManager.clear()
+                    onUnauthorized?.invoke()
+                    val err = "Unauthorized (401)"
+                    updateDebug { it.copy(headlessSessions = reqDebug.copy(error = err), lastError = err, buttonsIncluded = buttonsIncluded) }
+                    RpcResult(false, err)
+                } else {
+                    val msg = runCatching {
+                        json.decodeFromString<JsonObject>(body)["message"]?.jsonPrimitive?.content
+                    }.getOrNull()
+                    val err = "HTTP $code${if (!msg.isNullOrBlank()) ": $msg" else ""}"
+                    updateDebug { it.copy(headlessSessions = reqDebug.copy(error = err), lastError = err, buttonsIncluded = buttonsIncluded) }
+                    RpcResult(false, err)
                 }
             } catch (e: Exception) {
                 val err = e.message ?: e.javaClass.simpleName
@@ -371,6 +456,7 @@ class DiscordRpc(
         if (activityToken != null && activityToken !in knownSessionTokens) {
             activityToken = remaining.lastOrNull()
         }
+        persistSessionTokens()
         val ok = remaining.isEmpty()
         if (ok) activityToken = null
         updateDebug {
@@ -415,6 +501,93 @@ class DiscordRpc(
     suspend fun clear(): RpcResult = sessionMutex.withLock { clearSessionLocked(clearAll = true) }
 
     fun clearCachedToken() = tokenManager.clear()
+
+    data class ForceClearResult(
+        val deleted: Int,
+        val failed: Int,
+        val details: String,
+        val oauthRevoke: RpcRequestDebug? = null
+    )
+
+    /**
+     * Hard-stop RPC: delete every known session token (memory + disk), wipe the session/OAuth
+     * token caches, then try (experimentally) to revoke the OAuth access token. Never claims a
+     * revoke succeeded; results are reported verbatim.
+     */
+    suspend fun forceDisableSessions(): ForceClearResult = sessionMutex.withLock {
+        presenceGeneration++
+        val auth = runCatching { tokenManager.getToken() }.getOrNull()
+        val all = buildSet {
+            addAll(knownSessionTokens)
+            activityToken?.let { add(it) }
+        }
+        var deleted = 0
+        var failed = 0
+        val lines = mutableListOf<String>()
+        for (token in all) {
+            if (auth == null) {
+                failed++
+                lines += "token ${token.takeLast(4)}: no OAuth token"
+                continue
+            }
+            val (dbg, ok) = deleteSessionToken(auth, token)
+            if (ok) {
+                deleted++
+                lines += "token ${token.takeLast(4)}: delete ${dbg.code ?: "?"} ok"
+            } else {
+                failed++
+                lines += "token ${token.takeLast(4)}: delete ${dbg.code ?: "err"} ${dbg.error ?: "failed"}"
+            }
+        }
+        knownSessionTokens.clear()
+        activityToken = null
+        persistSessionTokens()
+        // Clear session token storage + OAuth token cache (discord_access.txt).
+        tokenManager.clear()
+        // Experimental revoke; only the result is logged, never treated as proof of cleanup.
+        val revoke = auth?.let { revokeOAuthToken(it) }
+        val summary = "$deleted sesi dihapus, $failed gagal"
+        val details = (lines + listOfNotNull(revoke?.let { "oauth revoke ${it.code ?: "err"} ${it.error ?: ""}".trim() }))
+            .joinToString("\n")
+        updateDebug {
+            it.copy(
+                activeSessionTokenCount = 0,
+                forceClearSummary = summary,
+                forceClearResults = details,
+                oauthRevoke = revoke,
+                lastNote = "force disable RPC: $summary"
+            )
+        }
+        ForceClearResult(deleted = deleted, failed = failed, details = details, oauthRevoke = revoke)
+    }
+
+    /**
+     * Experimental OAuth token revocation. Discord usually requires client credentials here, so
+     * this may fail; the HTTP code/body is recorded as-is.
+     */
+    private fun revokeOAuthToken(accessToken: String): RpcRequestDebug {
+        return try {
+            val body = FormBody.Builder()
+                .add("client_id", TokenManager.CLIENT_ID)
+                .add("token", accessToken)
+                .add("token_type_hint", "access_token")
+                .build()
+            val req = Request.Builder()
+                .url("https://discord.com/api/v10/oauth2/token/revoke")
+                .post(body)
+                .build()
+            client.newCall(req).execute().use { res ->
+                val text = res.body?.string().orEmpty()
+                RpcRequestDebug(
+                    code = res.code,
+                    body = truncateDebug(text),
+                    error = if (res.isSuccessful) null else "HTTP ${res.code}"
+                )
+            }
+        } catch (e: Exception) {
+            RpcRequestDebug(body = "", error = e.message ?: e.javaClass.simpleName)
+        }
+    }
 
     @Serializable
     data class Session(
@@ -567,5 +740,12 @@ class DiscordRpc(
         const val DEFAULT_IMG = "https://raw.githubusercontent.com/Wingky530/mugenwatch/main/docs/assets/mugenwatch-rpc-default.png"
         const val PLAY_IMG = "https://raw.githubusercontent.com/Wingky530/mugenwatch/main/docs/assets/mugenwatch-rpc-play.png"
         const val PAUSE_IMG = "https://raw.githubusercontent.com/Wingky530/mugenwatch/main/docs/assets/mugenwatch-rpc-pause.png"
+        /** Launcher icon export, used as the small "app icon" asset. */
+        const val APP_ICON_IMG = DEFAULT_IMG
+        /** Large-image "Logo" option. */
+        const val APP_LOGO_IMG = DEFAULT_IMG
+        const val WATCH_BUTTON_LABEL = "Watch on MugenWatch"
+        const val WATCH_BUTTON_URL = "https://github.com/Wingky530/mugenwatch/releases/latest"
+        const val SESSION_TOKENS_FILE = "discord_session_tokens.txt"
     }
 }

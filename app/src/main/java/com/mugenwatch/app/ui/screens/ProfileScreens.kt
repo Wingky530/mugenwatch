@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -93,6 +94,7 @@ fun ProfileScreen(
     onOpenDiscordLogin: () -> Unit,
     onOpenMalConnect: () -> Unit,
     onOpenDiscordRpcLogin: () -> Unit = {},
+    onOpenRpcSettings: () -> Unit = {},
     onOpenDebugSettings: () -> Unit = {}
 ) {
     val colors = CerydraTheme.colors
@@ -227,6 +229,13 @@ fun ProfileScreen(
                             subtitle = rpcStatus ?: "Kirim activity contoh ke Discord",
                             onClick = { vm.testDiscordPresence() },
                             showChevron = false
+                        )
+                        MenuDivider()
+                        MenuRowItem(
+                            icon = Icons.Filled.Tune,
+                            title = "Pengaturan RPC",
+                            subtitle = "Gambar, timestamp, tombol, dan pratinjau",
+                            onClick = onOpenRpcSettings
                         )
                         MenuDivider()
                         MenuRowItem(

@@ -37,6 +37,7 @@ import com.mugenwatch.app.ui.screens.HomeScreen
 import com.mugenwatch.app.ui.screens.LibraryScreen
 import com.mugenwatch.app.ui.screens.ProfileScreen
 import com.mugenwatch.app.ui.screens.ProfileSettingsScreen
+import com.mugenwatch.app.ui.screens.RpcSettingsScreen
 import com.mugenwatch.app.ui.screens.ScheduleScreen
 import com.mugenwatch.app.ui.screens.SearchScreen
 import com.mugenwatch.app.ui.screens.SeasonalScreen
@@ -83,7 +84,7 @@ fun MugenWatchApp(vm: MugenWatchViewModel) {
         navController.navigate("watch/$safeId/$safeEp/${anilistId ?: -1}/$safeTitle/$safePoster")
     }
 
-    val hideBottomBar = currentRoute.startsWith("watch/") || currentRoute.startsWith("auth/")
+    val hideBottomBar = currentRoute.startsWith("watch/") || currentRoute.startsWith("auth/") || currentRoute == "rpc-settings"
     val activeTab = when {
         currentRoute == "home" -> "home"
         currentRoute == "schedule" -> "schedule"
@@ -158,6 +159,7 @@ fun MugenWatchApp(vm: MugenWatchViewModel) {
                     onOpenDiscordLogin = { navController.navigate("auth/discord") },
                     onOpenMalConnect = { navController.navigate("auth/mal") },
                     onOpenDiscordRpcLogin = { navController.navigate("auth/discord-rpc") },
+                    onOpenRpcSettings = { navController.navigate("rpc-settings") },
                     onOpenDebugSettings = { navController.navigate("debug-settings") }
                 )
             }
@@ -172,6 +174,10 @@ fun MugenWatchApp(vm: MugenWatchViewModel) {
 
             composable("about") {
                 AboutScreen(onBack = { navController.popBackStack() })
+            }
+
+            composable("rpc-settings") {
+                RpcSettingsScreen(vm = vm, onBack = { navController.popBackStack() })
             }
 
             composable("debug-settings") {

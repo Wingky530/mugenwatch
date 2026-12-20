@@ -9,6 +9,7 @@ import com.mugenwatch.app.data.GenreBentoUi
 import com.mugenwatch.app.data.GenresData
 import com.mugenwatch.app.data.LocalStore
 import com.mugenwatch.app.data.MugenApi
+import com.mugenwatch.app.data.RpcSettings
 import com.mugenwatch.app.data.model.CommentDto
 import com.mugenwatch.app.data.model.JikanAnimeFullDto
 import com.mugenwatch.app.data.model.LibraryCategoryDto
@@ -284,6 +285,26 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
     private var rpcSessionGeneration: Long = 0L
     private var rpcLastPlayingState: Boolean? = null
 
+    private val _rpcSettings = MutableStateFlow(RpcSettings())
+    val rpcSettings: StateFlow<RpcSettings> = _rpcSettings.asStateFlow()
+    private val _rpcPreviewPlaying = MutableStateFlow(true)
+    val rpcPreviewPlaying: StateFlow<Boolean> = _rpcPreviewPlaying.asStateFlow()
+    private val _rpcForceSummary = MutableStateFlow<String?>(null)
+    val rpcForceSummary: StateFlow<String?> = _rpcForceSummary.asStateFlow()
+    private data class WatchPresence(
+        val title: String,
+        val episode: String,
+        val poster: String?,
+        val isPlaying: Boolean,
+        val positionMs: Long,
+        val durationMs: Long,
+        val at: Long = System.currentTimeMillis()
+    )
+    private var lastWatchPresence: WatchPresence? = null
+    private var rpcResendJob: kotlinx.coroutines.Job? = null
+    private var rpcHiddenForPause = false
+    private var rpcSettingsLocalUpdate: RpcSettings? = null
+
     private val _user = MutableStateFlow<UserDto?>(null)
     val user: StateFlow<UserDto?> = _user.asStateFlow()
     private val _userLoading = MutableStateFlow(true)
@@ -315,6 +336,15 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch { store.autoSync.collect { _autoSync.value = it } }
         viewModelScope.launch { store.incognito.collect { _incognito.value = it } }
         viewModelScope.launch { store.discordRpcEnabled.collect { _discordRpcEnabled.value = it } }
+        viewModelScope.launch {
+            store.rpcSettings.collect { persisted ->
+                // Ignore the stale DataStore emission that can arrive just after a local toggle.
+                val pending = rpcSettingsLocalUpdate
+                if (pending != null && persisted != pending) return@collect
+                rpcSettingsLocalUpdate = null
+                _rpcSettings.value = persisted
+            }
+        }
         viewModelScope.launch {
             store.discordToken.collect { token ->
                 val clean = token?.trim()?.takeIf { it.isNotBlank() }
@@ -658,6 +688,8 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
     fun setDiscordRpcEnabled(enabled: Boolean) {
         _discordRpcEnabled.value = enabled
         if (!enabled) {
+            rpcResendJob?.cancel()
+            rpcHiddenForPause = false
             viewModelScope.launch {
                 withContext(Dispatchers.IO) { runCatching { discordRpc?.clear() } }
                 lastPresenceKey = null
@@ -761,6 +793,8 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
             appendLine("suppressedByDebug=${rpcSuppressedByDebug}")
             appendLine("rpcSessionGeneration=${rpcSessionGeneration}")
             appendLine("activeSessionTokenCount=${d.activeSessionTokenCount}")
+            appendLine("buttonsIncluded=${d.buttonsIncluded}")
+            appendLine("buttonsInResponse=${d.buttonsInResponse}")
             appendLine("lastPosterUrl=${redactDebug(d.lastPosterUrl)}")
             appendLine("lastActivitySource=${d.lastActivitySource.ifBlank { "(none)" }}")
             appendLine("lastError=${redactDebug(d.lastError)}")
@@ -791,6 +825,15 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
             appendLine("[delete-session]")
             appendLine("code=${d.deleteSession?.code} error=${redactDebug(d.deleteSession?.error)}")
             appendLine(redactDebug(d.deleteSession?.body).ifBlank { "(none)" })
+            appendLine()
+            appendLine("[force disable RPC]")
+            val forceSummary = redactDebug(d.forceClearSummary).ifBlank { "(none)" }
+            appendLine("summary=$forceSummary")
+            appendLine(redactDebug(d.forceClearResults).ifBlank { "(none)" })
+            appendLine()
+            appendLine("[oauth revoke]")
+            appendLine("code=${d.oauthRevoke?.code} error=${redactDebug(d.oauthRevoke?.error)}")
+            appendLine(redactDebug(d.oauthRevoke?.body).ifBlank { "(none)" })
         }.trim()
     }
 
@@ -806,7 +849,11 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
         return DiscordRpc.DEFAULT_IMG
     }
 
-    private fun buildRpcActivity(
+    /**
+     * Single source of truth for activity rendering: used by the watch path, the debug test
+     * buttons and the RPC settings preview. Honors [RpcSettings].
+     */
+    fun buildRpcActivity(
         title: String,
         episode: String?,
         posterUrl: String?,
@@ -817,11 +864,34 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
         detailsOverride: String? = null,
         stateOverride: String? = null,
     ): DiscordRpc.Activity {
+        val cfg = _rpcSettings.value
         val large = largeImageOverride?.takeIf { it.isNotBlank() }
-            ?: posterUrl?.takeIf { it.isNotBlank() }
-            ?: DiscordRpc.DEFAULT_IMG
+            ?: when (cfg.largeImageMode) {
+                RpcSettings.LARGE_IMAGE_LOGO -> DiscordRpc.APP_LOGO_IMG
+                else -> posterUrl?.takeIf { it.isNotBlank() } ?: DiscordRpc.DEFAULT_IMG
+            }
         val details = (detailsOverride ?: title).take(128)
         val state = (stateOverride ?: (episode?.let { "Episode $it" } ?: "MugenWatch")).take(128)
+        val small = when {
+            cfg.showAppIcon -> DiscordRpc.APP_ICON_IMG
+            cfg.showPlaybackStatus -> if (isPlaying) DiscordRpc.PLAY_IMG else DiscordRpc.PAUSE_IMG
+            else -> null
+        }
+        val smallText = when {
+            cfg.showAppIcon -> "MugenWatch"
+            cfg.showPlaybackStatus -> if (isPlaying) "Playing" else "Paused"
+            else -> null
+        }
+        // Timestamp ON = start only. OFF = start+end progress bar (end requires a known duration).
+        val timestamps = when {
+            !isPlaying || start == null -> null
+            cfg.timestampsEnabled -> DiscordRpc.Activity.Timestamps(start, null)
+            end != null && end > start -> DiscordRpc.Activity.Timestamps(start, end)
+            else -> DiscordRpc.Activity.Timestamps(start, null)
+        }
+        val buttons = if (cfg.showWatchButton) {
+            listOf(DiscordRpc.Activity.Button(DiscordRpc.WATCH_BUTTON_LABEL, DiscordRpc.WATCH_BUTTON_URL))
+        } else null
         return DiscordRpc.Activity(
             applicationId = DiscordRpc.APPLICATION_ID,
             name = "MugenWatch",
@@ -832,10 +902,11 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
             assets = DiscordRpc.Activity.Assets(
                 largeImage = large,
                 largeText = title.take(128),
-                smallImage = if (isPlaying) DiscordRpc.PLAY_IMG else DiscordRpc.PAUSE_IMG,
-                smallText = if (isPlaying) "Playing" else "Paused"
+                smallImage = small,
+                smallText = smallText
             ),
-            timestamps = if (isPlaying && start != null) DiscordRpc.Activity.Timestamps(start, end) else null
+            timestamps = timestamps,
+            buttons = buttons
         )
     }
 
@@ -864,8 +935,11 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
     /** Push "watching" activity to Discord. Called from the player on play/state change. */
     fun beginDiscordPlaybackSession(poster: String? = null) {
         rpcSuppressedByDebug = false
+        rpcHiddenForPause = false
+        rpcResendJob?.cancel()
         lastPresenceKey = null
         rpcLastPlayingState = null
+        lastWatchPresence = null
         if (!poster.isNullOrBlank()) lastDiscordPosterUrl = poster
         val rpc = discordRpc ?: return
         rpcSessionGeneration = rpc.bumpGeneration()
@@ -883,6 +957,21 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
         durationMs: Long
     ) {
         val effectivePoster = resolvePosterForRpc(poster)
+        val now = System.currentTimeMillis()
+        val previous = lastWatchPresence
+        // A seek moves the position far from where playback would be by now.
+        val positionDrifted = previous != null && previous.isPlaying && isPlaying &&
+            previous.title == title && previous.episode == episode &&
+            kotlin.math.abs(positionMs - (previous.positionMs + (now - previous.at))) > 5_000L
+        lastWatchPresence = WatchPresence(
+            title = title,
+            episode = episode,
+            poster = effectivePoster,
+            isPlaying = isPlaying,
+            positionMs = positionMs,
+            durationMs = durationMs,
+            at = now
+        )
         if (!_discordRpcEnabled.value || discordRpc == null) return
         if (rpcSuppressedByDebug) {
             val resumed = isPlaying && rpcLastPlayingState != true
@@ -896,8 +985,25 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
         } else {
             rpcLastPlayingState = isPlaying
         }
-        val key = listOf(title, episode, isPlaying, effectivePoster.orEmpty()).joinToString("|")
-        if (key == lastPresenceKey) return
+        val cfg = _rpcSettings.value
+        if (!isPlaying && cfg.hideOnPause) {
+            // Hide-on-pause: clear once, the next play event re-sends.
+            if (rpcHiddenForPause) return
+            rpcHiddenForPause = true
+            val rpc = discordRpc ?: return
+            lastPresenceKey = null
+            rpcSessionGeneration = rpc.bumpGeneration()
+            val gen = rpcSessionGeneration
+            viewModelScope.launch {
+                withContext(Dispatchers.IO) { rpc.newActivity(null, expectedGeneration = gen, source = "watch-pause") }
+                rpcSessionGeneration = rpc.currentGeneration()
+            }
+            return
+        }
+        rpcHiddenForPause = false
+        // Include whether a duration is known so the progress bar is re-sent once it arrives.
+        val key = listOf(title, episode, isPlaying, effectivePoster.orEmpty(), durationMs > 0).joinToString("|")
+        if (key == lastPresenceKey && !positionDrifted) return
         lastPresenceKey = key
         val rpc = discordRpc ?: return
         val gen = rpcSessionGeneration
@@ -927,7 +1033,87 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun setRpcPreviewPlaying(playing: Boolean) {
+        _rpcPreviewPlaying.value = playing
+    }
+
+    fun updateRpcSettings(transform: (RpcSettings) -> RpcSettings) {
+        val updated = transform(_rpcSettings.value)
+        if (updated == _rpcSettings.value) return
+        rpcSettingsLocalUpdate = updated
+        _rpcSettings.value = updated
+        viewModelScope.launch { store.setRpcSettings(updated) }
+        scheduleRpcResend()
+    }
+
+    /** Debounced re-send (~1s) so toggling settings while watching updates Discord. */
+    private fun scheduleRpcResend() {
+        val last = lastWatchPresence ?: return
+        if (!_discordRpcEnabled.value || discordRpc == null) return
+        rpcResendJob?.cancel()
+        rpcResendJob = viewModelScope.launch {
+            delay(1000)
+            lastPresenceKey = null
+            val position = if (last.isPlaying) {
+                last.positionMs + (System.currentTimeMillis() - last.at).coerceAtLeast(0L)
+            } else {
+                last.positionMs
+            }
+            updateDiscordPresence(last.title, last.episode, last.poster, last.isPlaying, position, last.durationMs)
+        }
+    }
+
+    /** Activity for the live preview sheet, rendered by the same [buildRpcActivity]. */
+    fun buildRpcPreviewActivity(): DiscordRpc.Activity {
+        val last = lastWatchPresence
+        val title = last?.title?.takeIf { it.isNotBlank() } ?: "MugenWatch"
+        val episode = last?.episode?.takeIf { it.isNotBlank() } ?: "Preview"
+        val poster = resolvePosterForRpc(last?.poster ?: _detail.value.media?.poster ?: _player.value.poster)
+        val playing = _rpcPreviewPlaying.value
+        val start = System.currentTimeMillis() - 60_000L
+        val end = System.currentTimeMillis() + 22 * 60_000L
+        return buildRpcActivity(
+            title = title,
+            episode = episode,
+            posterUrl = poster,
+            isPlaying = playing,
+            start = start,
+            end = end
+        )
+    }
+
+    fun forceDisableRpc() {
+        // Stop observers/updates from the player for this RPC instance immediately.
+        rpcSuppressedByDebug = true
+        rpcHiddenForPause = false
+        lastPresenceKey = null
+        lastDiscordPosterUrl = null
+        rpcLastPlayingState = null
+        lastWatchPresence = null
+        rpcResendJob?.cancel()
+        _discordRpcEnabled.value = false
+        viewModelScope.launch { store.setDiscordRpcEnabled(false) }
+
+        val rpc = discordRpc ?: run {
+            val msg = "Discord belum terhubung. RPC dimatikan."
+            _rpcForceSummary.value = msg
+            _rpcStatus.value = msg
+            return
+        }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { rpc.forceDisableSessions() }
+            rpcSessionGeneration = rpc.currentGeneration()
+            val summary = "${result.deleted} sesi dihapus, ${result.failed} gagal. " +
+                "Catatan: sesi yatim tanpa token mungkin tidak bisa dihapus dari app."
+            _rpcForceSummary.value = summary
+            _rpcStatus.value = summary
+        }
+    }
+
     fun clearDiscordPresence() {
+        rpcResendJob?.cancel()
+        rpcHiddenForPause = false
+        lastWatchPresence = null
         val rpc = discordRpc ?: run {
             lastPresenceKey = null
             return

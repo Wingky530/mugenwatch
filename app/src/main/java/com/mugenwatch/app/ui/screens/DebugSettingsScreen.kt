@@ -138,6 +138,8 @@ fun DebugSettingsScreen(
             DebugCard("Request terakhir: headless-sessions") {
                 DebugLine("code", debug.headlessSessions?.code?.toString() ?: "(none)")
                 DebugLine("error", debug.headlessSessions?.error ?: "(none)")
+                DebugLine("buttons dikirim", debug.buttonsIncluded.toString())
+                DebugLine("buttons di respons", debug.buttonsInResponse.toString())
                 DebugCode(debug.headlessSessions?.body?.ifBlank { "(none)" } ?: "(none)")
             }
         }
@@ -147,6 +149,19 @@ fun DebugSettingsScreen(
                 DebugLine("code", debug.deleteSession?.code?.toString() ?: "(none)")
                 DebugLine("error", debug.deleteSession?.error ?: "(none)")
                 DebugCode(debug.deleteSession?.body?.ifBlank { "(none)" } ?: "(none)")
+            }
+        }
+
+        item {
+            DebugCard("Paksa matikan RPC") {
+                DebugLine("ringkasan", debug.forceClearSummary ?: "(belum dijalankan)")
+                Text("Per token:", color = colors.onSurfaceVariant, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                DebugCode(debug.forceClearResults.ifBlank { "(none)" })
+                Spacer(modifier = Modifier.height(8.dp))
+                Text("OAuth revoke (eksperimental):", color = colors.onSurfaceVariant, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                DebugLine("code", debug.oauthRevoke?.code?.toString() ?: "(none)")
+                DebugLine("error", debug.oauthRevoke?.error ?: "(none)")
+                DebugCode(debug.oauthRevoke?.body?.ifBlank { "(none)" } ?: "(none)")
             }
         }
 
