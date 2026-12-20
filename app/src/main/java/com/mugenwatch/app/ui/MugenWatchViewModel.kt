@@ -666,23 +666,30 @@ class MugenWatchViewModel(application: Application) : AndroidViewModel(applicati
         }
         viewModelScope.launch {
             _rpcStatus.value = "Mengirim test RPC…"
-            val ok = rpc.newActivity(
-                DiscordRpc.Activity(
-                    applicationId = DiscordRpc.APPLICATION_ID,
-                    name = "MugenWatch",
-                    platform = "android",
-                    type = 3,
-                    details = "Testing Rich Presence",
-                    state = "MugenWatch",
-                    assets = DiscordRpc.Activity.Assets(
-                        largeImage = DiscordRpc.PLAY_IMG,
-                        largeText = "MugenWatch",
-                        smallImage = DiscordRpc.PLAY_IMG,
-                        smallText = "MugenWatch"
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    rpc.newActivity(
+                        DiscordRpc.Activity(
+                            applicationId = DiscordRpc.APPLICATION_ID,
+                            name = "MugenWatch",
+                            platform = "android",
+                            type = 3,
+                            details = "Testing Rich Presence",
+                            state = "MugenWatch",
+                            assets = DiscordRpc.Activity.Assets(
+                                largeImage = DiscordRpc.PLAY_IMG,
+                                largeText = "MugenWatch",
+                                smallImage = DiscordRpc.PLAY_IMG,
+                                smallText = "MugenWatch"
+                            )
+                        )
                     )
-                )
-            )
-            _rpcStatus.value = if (ok) "Test RPC terkirim (cek Discord)" else "Test RPC gagal (token/scope ditolak)"
+                }.getOrElse { e ->
+                    _rpcStatus.value = "RPC error: ${e.message ?: e.javaClass.simpleName}"
+                    false
+                }
+            }
+            _rpcStatus.value = if (ok) "Test RPC terkirim (cek Discord)" else (_rpcStatus.value ?: "Test RPC gagal (token/scope ditolak)")
         }
     }
 
