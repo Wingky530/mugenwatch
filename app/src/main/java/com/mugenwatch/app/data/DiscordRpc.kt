@@ -33,13 +33,15 @@ import kotlin.random.Random
  * Based on https://github.com/brahmkshatriya/echo-discord
  */
 class DiscordRpc(
-    private val authToken: String,
+    authToken: String,
     private val filesDir: File,
     private val onUnauthorized: (() -> Unit)? = null
 ) {
+    private val authToken = authToken.trim().removeSurrounding("\"").removeSurrounding("'")
     private val client = OkHttpClient()
-    private val tokenManager = TokenManager(authToken, filesDir, onUnauthorized)
+    private val tokenManager = TokenManager(this.authToken, filesDir, onUnauthorized)
     private var activityToken: String? = null
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true; explicitNulls = false }
 
     suspend fun getUserDetails(): JsonObject? {
         val req = Request.Builder()
@@ -49,40 +51,45 @@ class DiscordRpc(
         return try {
             val res = client.newCall(req).execute()
             val body = res.body?.string().orEmpty()
-            Json.decodeFromString<JsonObject>(body)["user"]?.jsonObject
+            json.decodeFromString<JsonObject>(body)["user"]?.jsonObject
         } catch (_: Exception) {
             null
         }
     }
 
-    suspend fun newActivity(activity: Activity?): Boolean {
+    data class RpcResult(val ok: Boolean, val error: String? = null)
+
+    suspend fun newActivity(activity: Activity?): RpcResult {
         return try {
             if (activity == null) {
                 clearSession()
-                return true
+                return RpcResult(true)
             }
-            val auth = tokenManager.getToken() ?: return false
+            val auth = tokenManager.getToken() ?: return RpcResult(false, "Token Discord tidak valid / gagal authorize")
             val session = Session(activities = listOf(activity), token = activityToken)
             val req = Request.Builder()
                 .url("https://discord.com/api/v10/users/@me/headless-sessions")
                 .header("Authorization", "Bearer $auth")
-                .post(Json.encodeToString(Session.serializer(), session).toRequestBody("application/json".toMediaType()))
+                .post(json.encodeToString(Session.serializer(), session).toRequestBody("application/json".toMediaType()))
                 .build()
             val res = client.newCall(req).execute()
             val body = res.body?.string().orEmpty()
             if (res.isSuccessful) {
-                val json = Json.decodeFromString<JsonObject>(body)
-                activityToken = json["token"]?.jsonPrimitive?.content
-                true
+                val obj = json.decodeFromString<JsonObject>(body)
+                activityToken = obj["token"]?.jsonPrimitive?.content
+                RpcResult(true)
             } else if (res.code == 401) {
                 tokenManager.clear()
                 onUnauthorized?.invoke()
-                false
+                RpcResult(false, "Unauthorized (401)")
             } else {
-                false
+                val msg = runCatching {
+                    json.decodeFromString<JsonObject>(body)["message"]?.jsonPrimitive?.content
+                }.getOrNull()
+                RpcResult(false, "HTTP ${res.code}${if (!msg.isNullOrBlank()) ": $msg" else ""}")
             }
-        } catch (_: Exception) {
-            false
+        } catch (e: Exception) {
+            RpcResult(false, e.message ?: e.javaClass.simpleName)
         }
     }
 
@@ -152,6 +159,7 @@ class DiscordRpc(
         private val client = OkHttpClient()
         private val mutex = Mutex()
         private var accessToken: String? = null
+        private val json = Json { ignoreUnknownKeys = true; isLenient = true; explicitNulls = false }
 
         fun clear() {
             accessToken = null
@@ -211,7 +219,7 @@ class DiscordRpc(
                 onUnauthorized?.invoke()
                 return null
             }
-            val location = Json.decodeFromString<JsonObject>(body)["location"]?.jsonPrimitive?.content ?: return null
+            val location = json.decodeFromString<JsonObject>(body)["location"]?.jsonPrimitive?.content ?: return null
             val code = location.toHttpUrl().queryParameter("code") ?: return null
 
             val form = FormBody.Builder()
@@ -224,7 +232,7 @@ class DiscordRpc(
             val tokenReq = Request.Builder().url("https://discord.com/api/v10/oauth2/token").post(form).build()
             val tokenRes = client.newCall(tokenReq).execute()
             val tokenBody = tokenRes.body?.string().orEmpty()
-            val token = runCatching { Json.decodeFromString<TokenResponse>(tokenBody).accessToken }.getOrNull()
+            val token = runCatching { json.decodeFromString<TokenResponse>(tokenBody).accessToken }.getOrNull()
             if (token != null) {
                 val file = filesDir.resolve("discord_access.txt")
                 file.parentFile?.mkdirs()
