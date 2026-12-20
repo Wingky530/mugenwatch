@@ -52,7 +52,7 @@ fun DiscordLoginScreen(
     onDone: () -> Unit
 ) {
     val colors = CerydraTheme.colors
-    val status = remember { mutableStateOf("Membuka Discord…") }
+    val status = remember { mutableStateOf("") }
     val rpcToken = remember { mutableStateOf<String?>(null) }
     val showManualFinish = remember { mutableStateOf(false) }
 
@@ -141,18 +141,7 @@ fun DiscordLoginScreen(
                 },
                 modifier = Modifier.fillMaxSize()
             )
-            if (status.value.contains("Membuka") || status.value.contains("Mengambil") || status.value.contains("Menghubungkan")) {
-                Column(
-                    modifier = Modifier.align(Alignment.Center)
-                        .background(Color.Black.copy(alpha = 0.7f), androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
-                        .padding(20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    CircularProgressIndicator(color = colors.primary)
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(status.value, color = Color.White, fontSize = 12.sp)
-                }
-            } else if (status.value.contains("Gagal") || showManualFinish.value) {
+            if (status.value.contains("Gagal") || showManualFinish.value) {
                 Column(
                     modifier = Modifier.align(Alignment.Center)
                         .background(Color.Black.copy(alpha = 0.75f), androidx.compose.foundation.shape.RoundedCornerShape(12.dp))

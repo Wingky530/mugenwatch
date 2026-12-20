@@ -56,18 +56,18 @@ class DiscordRpc(
     }
 
     suspend fun newActivity(activity: Activity?): Boolean {
-        if (activity == null) {
-            clearSession()
-            return true
-        }
-        val auth = tokenManager.getToken() ?: return false
-        val session = Session(activities = listOf(activity), token = activityToken)
-        val req = Request.Builder()
-            .url("https://discord.com/api/v10/users/@me/headless-sessions")
-            .header("Authorization", "Bearer $auth")
-            .post(Json.encodeToString(Session.serializer(), session).toRequestBody("application/json".toMediaType()))
-            .build()
         return try {
+            if (activity == null) {
+                clearSession()
+                return true
+            }
+            val auth = tokenManager.getToken() ?: return false
+            val session = Session(activities = listOf(activity), token = activityToken)
+            val req = Request.Builder()
+                .url("https://discord.com/api/v10/users/@me/headless-sessions")
+                .header("Authorization", "Bearer $auth")
+                .post(Json.encodeToString(Session.serializer(), session).toRequestBody("application/json".toMediaType()))
+                .build()
             val res = client.newCall(req).execute()
             val body = res.body?.string().orEmpty()
             if (res.isSuccessful) {
